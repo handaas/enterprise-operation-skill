@@ -120,7 +120,7 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
     deep_on = bool(forensics.get("deep_probe_enabled", True))
     fkpis = forensics.get("summary_kpis") or {}
     hyg_txt = str(((payload.get("data_source") or {}).get("data_hygiene") or {}).get("summary_text") or "")
-    hyg_html = f'<div class="notice"><strong>MCP 回数质检与清洗：</strong>{_esc(hyg_txt)}</div>' if hyg_txt else ""
+    hyg_html = f'<div class="notice"><strong>数据问题发现以及处理方式：</strong>{_esc(hyg_txt)}</div>' if hyg_txt else ""
     l4_tbl_html = ""
     if deep_on and forensics.get("l4_cross_checks"):
         l4_rows_html = "".join(
