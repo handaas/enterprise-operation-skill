@@ -34,6 +34,16 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
     vendor_path = pathlib.Path(__file__).resolve().parents[1] / "assets" / "vendor" / "echarts.min.js"
     vendor_js = vendor_path.read_text(encoding="utf-8") if vendor_path.exists() else ""
 
+    from operation_forensics import build_operation_forensics
+    forensics = core.get("operation_forensics") or build_operation_forensics(
+        model,
+        deep_probe_enabled=bool(((payload.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True)),
+        dry_run=bool((payload.get("data_source") or {}).get("dry_run")),
+    )
+    deep_on = bool(forensics.get("deep_probe_enabled", True))
+    fkpis = forensics.get("summary_kpis") or {}
+    pb = forensics.get("peer_benchmark") if isinstance(forensics.get("peer_benchmark"), Mapping) else {}
+
     charts: List[str] = []
     if model.get("sentiment"):
         charts.append(
@@ -68,6 +78,28 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
                 "行业上榜排名记录（数值越小越靠前）",
                 "bar",
                 {"type": "bar", "orient": "h", "names": [r["list_name"][:16] for r in top_rk], "values": [r["rank_num"] for r in top_rk]},
+            )
+        )
+    if pb.get("financing_stage_dist"):
+        charts.append(
+            _chart_block(
+                f"同赛道相似项目融资阶段分布（共 {pb.get('total_peers', 0)} 家）",
+                "pie",
+                {
+                    "type": "pie",
+                    "donut": True,
+                    "data": [{"name": str(x["stage"]), "value": int(x["count"])} for x in pb["financing_stage_dist"]],
+                },
+            )
+        )
+    geo_known_chart = [x for x in (pb.get("geo_concentration") or []) if x.get("region") != "未显式标注地区"][:8]
+    if geo_known_chart:
+        g_rev = geo_known_chart[::-1]
+        charts.append(
+            _chart_block(
+                "同赛道相似项目地域集聚 TOP8（按企业名属地线索）",
+                "bar",
+                {"type": "bar", "orient": "h", "names": [str(x["region"]) for x in g_rev], "values": [int(x["count"]) for x in g_rev]},
             )
         )
     if not charts:
@@ -106,19 +138,41 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
         for t in model.get("tax_quals") or []
     ) or '<tr><td colspan="4" style="color:#64748b;">当前未返回税务认定资质。</td></tr>'
 
+    enriched_peers = list(pb.get("enriched_peers") or [])
     sim_rows = "".join(
-        f'<tr><td><strong>{_esc(s["project"])}</strong></td><td>{_esc(s["company"])}</td><td><span class="badge">{_esc(s["round"])}</span></td><td>{_esc(s["summary"])}</td></tr>'
-        for s in model.get("similar_projects") or []
-    ) or '<tr><td colspan="4" style="color:#64748b;">当前未返回相似项目样本。</td></tr>'
+        f'<tr><td><strong>{_esc(s["project"])}</strong></td><td>{_esc(s["company"])}</td>'
+        f'<td><span class="badge">{_esc(s["round"])}</span></td><td>{_esc(s.get("stage", "-"))}</td>'
+        f'<td>{_esc(s.get("region_clue", "-"))}</td><td>{_esc(s["summary"])}</td></tr>'
+        for s in (enriched_peers if enriched_peers else model.get("similar_projects") or [])
+    ) or '<tr><td colspan="6" style="color:#64748b;">当前未返回相似项目样本。</td></tr>'
 
-    from operation_forensics import build_operation_forensics
-    forensics = core.get("operation_forensics") or build_operation_forensics(
-        model,
-        deep_probe_enabled=bool(((payload.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True)),
-        dry_run=bool((payload.get("data_source") or {}).get("dry_run")),
-    )
-    deep_on = bool(forensics.get("deep_probe_enabled", True))
-    fkpis = forensics.get("summary_kpis") or {}
+    peer_bench_html = ""
+    if int(pb.get("total_peers") or 0) > 0:
+        stage_tr = "".join(
+            f'<tr><td><strong>{_esc(x["stage"])}</strong></td><td>{_esc(x["count"])} 家</td><td><span class="badge">{_esc(x["share_text"])}</span></td><td>{_esc(x["examples"])}</td></tr>'
+            for x in (pb.get("financing_stage_dist") or [])
+        )
+        geo_tr = "".join(
+            f'<tr><td><strong>{_esc(x["region"])}</strong></td><td>{_esc(x["count"])} 家</td><td><span class="badge">{_esc(x["share_text"])}</span></td><td>{_esc(x["examples"])}</td></tr>'
+            for x in (pb.get("geo_concentration") or [])[:8]
+        )
+        peer_bench_html = (
+            '<div class="card">'
+            f'<div class="panel-title">同赛道相似项目基准对标（聚合全量已返 {pb.get("total_peers", 0)} 家同行）</div>'
+            f'<div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">{_esc(pb.get("summary_text"))}</div>'
+            '<div class="kpi-grid" style="margin-bottom:12px;">'
+            f'<div class="kpi"><div class="kl">归集相似项目</div><div class="kv">{pb.get("total_peers", 0)} 家</div><div class="kh">自动聚合全量已返相似赛道样本</div></div>'
+            f'<div class="kpi"><div class="kl">已上市 / 新三板标杆</div><div class="kv">{pb.get("listed_count", 0)} 家</div><div class="kh">占比 {_esc(pb.get("listed_ratio_text", "-"))}</div></div>'
+            f'<div class="kpi"><div class="kl">主导融资阶段</div><div class="kv" style="font-size:16px;">{_esc(pb.get("top_stage_text", "-"))}</div><div class="kh">并购/战投及后期 {pb.get("strategic_or_late_count", 0)} 家</div></div>'
+            f'<div class="kpi"><div class="kl">地域集聚 Top3 占比</div><div class="kv">{_esc(pb.get("geo_top3_share_text", "-"))}</div><div class="kh">{_esc(pb.get("top_regions_text", "-"))}</div></div>'
+            '</div>'
+            '<div class="chart-grid">'
+            f'<div><div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--navy);">融资阶段分布结构</div><table><thead><tr><th>阶段分组</th><th>家数</th><th>占比推算</th><th>代表项目</th></tr></thead><tbody>{stage_tr}</tbody></table></div>'
+            f'<div><div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--navy);">地域集聚分布（企业名属地线索）</div><table><thead><tr><th>地区线索</th><th>家数</th><th>占比推算</th><th>代表项目</th></tr></thead><tbody>{geo_tr}</tbody></table></div>'
+            '</div>'
+            '</div>'
+        )
+
     hyg_txt = str(((payload.get("data_source") or {}).get("data_hygiene") or {}).get("summary_text") or "")
     hyg_html = f'<div class="notice"><strong>数据问题发现以及处理方式：</strong>{_esc(hyg_txt)}</div>' if hyg_txt else ""
     l4_tbl_html = ""
@@ -127,10 +181,10 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
             f'<tr><td><strong>{_esc(x["dimension"])}</strong></td><td><span class="badge-hot">{_esc(x["severity"])}</span></td><td>{_esc(x["signal"])}</td><td>{_esc(x["note"])}</td></tr>'
             for x in forensics["l4_cross_checks"]
         )
-        l4_tbl_html = f'<table style="margin-top:10px;"><thead><tr><th>跨源核验维度</th><th>关注级</th><th>客观信号</th><th>核验提示</th></tr></thead><tbody>{l4_rows_html}</tbody></table>'
+        l4_tbl_html = f'<table style="margin-top:10px;"><thead><tr><th>多维核验维度</th><th>关注级</th><th>客观信号</th><th>核验提示</th></tr></thead><tbody>{l4_rows_html}</tbody></table>'
     forensic_card_html = (
         '<div class="card">'
-        f'<div class="panel-title">{"深度资本拆解与跨源风险背离核验（L3+L4）" if deep_on else "深度资本节奏与复投结构拆解（L3）"}</div>'
+        f'<div class="panel-title">{"深度资本拆解与工商司法风险背离核验" if deep_on else "深度资本节奏与复投结构拆解"}</div>'
         '<div class="kpi-grid">'
         f'<div class="kpi"><div class="kl">平均融资间隔 / 最新轮次</div><div class="kv">{_esc(fkpis.get("avg_interval_months", "-"))}</div><div class="kh">最新轮次：{_esc(fkpis.get("latest_round", "-"))}</div></div>'
         f'<div class="kpi"><div class="kl">复投机构 / 高级榜单</div><div class="kv">{fkpis.get("repeat_investors_count", 0)} 家 / {fkpis.get("national_rankings", 0)} 项</div><div class="kh">上榜跨度：{_esc(fkpis.get("rank_years_span", "-"))}</div></div>'
@@ -186,6 +240,7 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
   {hyg_html}
   <div class="kpi-grid">{kpi_html}</div>
   {charts_html}
+  {peer_bench_html}
   {forensic_card_html}
   <div class="card">
     <div class="panel-title">经营动向标签、近期新获资质与产品赛道</div>
@@ -195,9 +250,9 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
     <div class="tags-wrap">{_badges((model.get('recent_quals') or []) + (model.get('product_tags') or []))}</div>
   </div>
   <div class="card"><div class="panel-title">融资历程时间线</div><table><thead><tr><th>融资时间</th><th>轮次</th><th>金额</th><th>投资方</th></tr></thead><tbody>{fin_rows}</tbody></table></div>
-  <div class="card"><div class="panel-title">税务认定资质与相似参照项目</div>
+  <div class="card"><div class="panel-title">税务认定资质与相似项目全量明细（共 {len(enriched_peers) if enriched_peers else len(model.get('similar_projects') or [])} 家）</div>
     <table><thead><tr><th>资质全称</th><th>纳税人名称</th><th>税号</th><th>有效期</th></tr></thead><tbody>{tax_rows}</tbody></table>
-    <table style="margin-top:12px;"><thead><tr><th>相似项目</th><th>所属企业</th><th>最新轮次</th><th>概述</th></tr></thead><tbody>{sim_rows}</tbody></table>
+    <table style="margin-top:12px;"><thead><tr><th>相似项目</th><th>所属企业</th><th>最新轮次</th><th>融资阶段分组</th><th>属地线索</th><th>概述</th></tr></thead><tbody>{sim_rows}</tbody></table>
   </div>
 </div>
 <script>{vendor_js}</script>

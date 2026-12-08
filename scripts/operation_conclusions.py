@@ -105,7 +105,7 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(跨源核验)", 1.0
+        return "高置信(多维核验)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -232,22 +232,48 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
 
-    fin_cnt = _num(fk.get("financing_rounds"))
+    fin_cnt = _num(fk.get("financing_count")) or _num(fk.get("financing_rounds")) or len(core.get("financing_info") or [])
     rep_inv = list(f.get("repeat_investors") or [])
-    if fin_cnt or rep_inv:
+    mmap = {str(m.get("label") or ""): str(m.get("value") or "-") for m in (report.get("metrics") or []) if isinstance(m, Mapping)}
+    if not fin_cnt and mmap.get("融资次数"):
+        fin_cnt = _num(mmap.get("融资次数"))
+    scale_summary = str(fk.get("scale_summary") or "-")
+    if scale_summary == "-":
+        sp = [p for p in (f"人员规模 {mmap['人员规模']}" if mmap.get("人员规模") not in (None, "", "-") else "", f"年营业额 {mmap['年营业额']}" if mmap.get("年营业额") not in (None, "", "-") else "") if p]
+        scale_summary = "、".join(sp) if sp else "-"
+    rank_cnt = int(_num(fk.get("ranking_count")) or _num(mmap.get("上榜次数")) or len(core.get("enterprise_rankings") or []))
+    if fin_cnt or rep_inv or scale_summary != "-":
         conf, cs = _detail_conf(int(fin_cnt or 0), gate, is_stats=True)
         inv_txt = f"，含连续加注机构 {len(rep_inv)} 家（如 {rep_inv[0].get('investor')}）" if rep_inv else ""
+        latest_r = str(fk.get("latest_round") or mmap.get("最新融资轮次") or "-")
+        latest_txt = f"（最新轮次：{latest_r}）" if latest_r not in ("", "-") else ""
         out.append(_mk(
-            "核心发现", conf, cs, "L3资本运作与机构背书",
-            f"历史公开融资 {int(fin_cnt or 0)} 轮{inv_txt}；经营体量 {fk.get('scale_summary', '-')}",
-            f"上榜记录 {fk.get('ranking_count', 0)} 项，税务信用/资质 {fk.get('tax_grade', '-')}",
+            "核心发现", conf, cs, "资本运作与经营体量",
+            f"历史公开融资 {int(fin_cnt or 0)} 轮{latest_txt}{inv_txt}；经营体量：{scale_summary}",
+            f"上榜记录 {rank_cnt} 项，税务信用/资质 {fk.get('tax_grade', '-')}",
             "结合最近融资时间与轮次节奏判断现金储备与业务扩张窗口",
+        ))
+
+    pb = f.get("peer_benchmark") if isinstance(f.get("peer_benchmark"), Mapping) else {}
+    if int(pb.get("total_peers") or 0) > 0:
+        tp_n = int(pb["total_peers"])
+        conf, cs = _detail_conf(tp_n, gate, is_stats=(tp_n >= 20))
+        top_names = "、".join(
+            f"{x.get('project')}({x.get('round')})"
+            for x in (pb.get("top_peers") or [])[:4]
+            if isinstance(x, Mapping) and x.get("project")
+        ) or "-"
+        out.append(_mk(
+            "核心发现", conf, cs, "同赛道相似项目基准对标",
+            str(pb.get("summary_text") or f"归集同赛道相似项目 {tp_n} 家"),
+            f"主导融资阶段：{pb.get('top_stage_text', '-')}；代表对标标杆：{top_names}",
+            "结合同赛道已上市与后期标杆企业对比产品线差异、资本化节奏及区域产业集群分布",
         ))
 
     for chk in (f.get("l4_cross_checks") or []):
         conf, cs = _detail_conf(0, gate, is_l4=True)
         out.append(_mk(
-            str(chk.get("severity") or "提示参考"), conf, cs, f"L4{chk.get('dimension', '经营跨源核验')}",
+            str(chk.get("severity") or "提示参考"), conf, cs, f"{chk.get('dimension', '工商司法核验')}",
             str(chk.get("signal") or "-"),
             str(chk.get("note") or "-"),
             "交叉核对资本荣誉光环与司法风险底盘，防范高增长叙事掩盖隐性违约",

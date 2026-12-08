@@ -145,16 +145,6 @@ def build_operation_workbook(payload: Mapping[str, Any], output_path: str | path
     _table(ws3, r3 + 1, ["分类", "摘要", "标签内容"], tag_rows, [18, 18, 72], wrap_cols={3})
     ws3.freeze_panes = "A5"
 
-    # Sheet 4: 舆情趋势与相似项目
-    ws4 = wb.create_sheet("舆情趋势与相似项目")
-    r4 = _banner(ws4, 4, f"{model['subject_name']} · 舆情月度趋势与相似赛道项目", "消极舆情保持独立计数，不以积极条目平滑")
-    ws4.cell(r4, 1, "舆情月度趋势（近 12 个月）").font = _SEC_FONT
-    r4 = _table(ws4, r4 + 1, ["月份", "积极舆情数", "消极舆情数(单列)", "观测备注"], [[t["month"], t["pos"], t["neg"], "按月独立计数"] for t in model["sentiment_trend"]], [18, 16, 18, 36])
-    ws4.cell(r4, 1, "相似竞品/参照项目").font = _SEC_FONT
-    _table(ws4, r4 + 1, ["项目名称", "所属企业", "最新轮次", "项目概述"], [[s["project"], s["company"], s["round"], s["summary"]] for s in model["similar_projects"]], [22, 26, 14, 54], wrap_cols={4}, center_cols={3})
-    ws4.freeze_panes = "A5"
-
-    # Sheet 5: 深度资本节奏与背离核验（L4关闭时彻底隐藏L4背离校验子表）
     from operation_forensics import build_operation_forensics
     forensics = core.get("operation_forensics") or build_operation_forensics(
         model, deep_probe_enabled=bool(((payload.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True)),
@@ -162,9 +152,53 @@ def build_operation_workbook(payload: Mapping[str, Any], output_path: str | path
     )
     deep_on = bool(forensics.get("deep_probe_enabled", True))
     fkpis = forensics.get("summary_kpis") or {}
+    pb = forensics.get("peer_benchmark") if isinstance(forensics.get("peer_benchmark"), Mapping) else {}
+    enriched_peers = list(pb.get("enriched_peers") or [])
+
+    # Sheet 4: 舆情趋势与相似项目
+    ws4 = wb.create_sheet("舆情趋势与相似项目")
+    r4 = _banner(ws4, 6, f"{model['subject_name']} · 舆情月度趋势与相似赛道项目（全量已返 {len(enriched_peers) or len(model['similar_projects'])} 家）", "消极舆情保持独立计数，不以积极条目平滑；相似项目补充融资阶段分组与属地线索")
+    ws4.cell(r4, 1, "舆情月度趋势（近 12 个月）").font = _SEC_FONT
+    r4 = _table(ws4, r4 + 1, ["月份", "积极舆情数", "消极舆情数(单列)", "观测备注"], [[t["month"], t["pos"], t["neg"], "按月独立计数"] for t in model["sentiment_trend"]], [18, 16, 18, 36])
+    ws4.cell(r4, 1, "相似竞品/参照项目全量明细").font = _SEC_FONT
+    peer_detail_rows = [
+        [s["project"], s["company"], s["round"], s.get("stage", "-"), s.get("region_clue", "-"), s["summary"]]
+        for s in (enriched_peers if enriched_peers else model["similar_projects"])
+    ]
+    _table(ws4, r4 + 1, ["项目名称", "所属企业", "最新轮次", "融资阶段分组", "属地线索", "项目概述"], peer_detail_rows, [20, 26, 14, 18, 14, 48], wrap_cols={2, 6}, center_cols={3, 4, 5})
+    ws4.freeze_panes = "A5"
+
+    # Sheet 5 (when peers exist): 同赛道相似项目基准对标
+    if int(pb.get("total_peers") or 0) > 0:
+        ws_pb = wb.create_sheet("同赛道对标基准")
+        rpb = _banner(ws_pb, 4, f"{model['subject_name']} · 同赛道相似项目基准对标（聚合 {pb.get('total_peers', 0)} 家同行）", str(pb.get("summary_text") or ""))
+        ws_pb.cell(rpb, 1, "一、同赛道相似项目融资阶段分布").font = _SEC_FONT
+        rpb = _table(
+            ws_pb, rpb + 1,
+            ["融资阶段分组", "项目数", "占比推算", "代表项目"],
+            [[x["stage"], x["count"], x["share_text"], x["examples"]] for x in (pb.get("financing_stage_dist") or [])],
+            [24, 14, 16, 48], wrap_cols={4}, center_cols={2, 3},
+        )
+        ws_pb.cell(rpb, 1, "二、同赛道地域集聚分布（按企业名行政区划线索）").font = _SEC_FONT
+        rpb = _table(
+            ws_pb, rpb + 1,
+            ["地域线索", "项目数", "占比推算", "代表项目"],
+            [[x["region"], x["count"], x["share_text"], x["examples"]] for x in (pb.get("geo_concentration") or [])],
+            [22, 14, 18, 48], wrap_cols={4}, center_cols={2, 3},
+        )
+        ws_pb.cell(rpb, 1, "三、核心代表性对标标杆（优先列示已上市与后期项目）").font = _SEC_FONT
+        _table(
+            ws_pb, rpb + 1,
+            ["标杆项目", "所属企业", "融资阶段/轮次", "项目概述（含属地线索）"],
+            [[x["project"], x["company"], f"{x['stage']} / {x['round']}", f"[{x['region_clue']}] {x['summary']}"] for x in (pb.get("top_peers") or [])],
+            [20, 28, 22, 52], wrap_cols={2, 4}, center_cols={3},
+        )
+        ws_pb.freeze_panes = "A5"
+
+    # Sheet 6: 深度资本节奏与风险背离核验
     ws5 = wb.create_sheet("资本节奏与风险背离核验" if deep_on else "资本节奏与复投深度拆解")
-    r5 = _banner(ws5, 4, f"{model['subject_name']} · 融资节奏、复投机构" + ("及跨工商/风控背离核验" if deep_on else "（L3）"), str(forensics.get("methodology") or ""))
-    ws5.cell(r5, 1, "一、融资节奏、榜单含金量与负面拐点（L3）").font = _SEC_FONT
+    r5 = _banner(ws5, 4, f"{model['subject_name']} · 融资节奏、复投机构" + ("及工商司法背离核验" if deep_on else ""), str(forensics.get("methodology") or ""))
+    ws5.cell(r5, 1, "一、融资节奏、榜单含金量与负面拐点").font = _SEC_FONT
     r5 = _table(
         ws5, r5 + 1,
         ["分析指标", "观测值", "对比指标", "观测值"],
@@ -180,9 +214,9 @@ def build_operation_workbook(payload: Mapping[str, Any], output_path: str | path
         ws5.cell(r5, 1, "复投机构黏性清单").font = _SEC_FONT
         r5 = _table(ws5, r5 + 1, ["投资机构", "参与轮次"], [[x["investor"], x["rounds"]] for x in rep_invs], [42, 16], center_cols={2})
     if deep_on:
-        ws5.cell(r5, 1, "二、跨工商资本底座与司法/抵质押背离校验（L4）").font = _SEC_FONT
+        ws5.cell(r5, 1, "二、工商资本底座与司法/抵质押背离校验").font = _SEC_FONT
         l4_rows = [[x["dimension"], x["severity"], x["signal"], x["note"]] for x in (forensics.get("l4_cross_checks") or [])]
-        _table(ws5, r5 + 1, ["核验维度", "关注级", "客观跨源信号", "核验说明"], l4_rows, [26, 14, 42, 44], wrap_cols={3, 4}, center_cols={2})
+        _table(ws5, r5 + 1, ["核验维度", "关注级", "客观多维信号", "核验说明"], l4_rows, [26, 14, 42, 44], wrap_cols={3, 4}, center_cols={2})
     ws5.freeze_panes = "A5"
 
     out = pathlib.Path(output_path)

@@ -1223,7 +1223,8 @@ def build_payload(
     rankings = _collect_detail_pages(T_RANKINGS, {**mk_args, "pageIndex": 1, "pageSize": min(page_size, 10)}, max_pages)
     financing = _safe_call(T_FINANCING_INFO, mk_args)
     tax = _safe_call(T_TAX_QUALIFICATIONS, mk_args)
-    similar = _collect_detail_pages(T_SIMILAR_PROJECTS, {**mk_args, "pageIndex": 1, "pageSize": min(page_size, 10)}, max_pages)
+    similar_pages = max(max_pages, 6)
+    similar = _collect_detail_pages(T_SIMILAR_PROJECTS, {**mk_args, "pageIndex": 1, "pageSize": min(page_size, 10)}, similar_pages)
     sentiment = _safe_call(T_NEWS_SENTIMENT, mk_args)
 
     # First step after MCP retrieval: deduplicate & validate dates/amounts
