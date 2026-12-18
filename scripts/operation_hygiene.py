@@ -32,7 +32,7 @@ def clean_operation_payload(
         rows = payload
     else:
         rows = []
-        for k in ("resultList", "list", "items", "records", "data"):
+        for k in ("resultList", "fpFinancingList", "tpQualificationList", "list", "items", "records", "data"):
             if isinstance(payload.get(k), list):
                 list_key = k
                 rows = payload[k]
@@ -59,7 +59,7 @@ def clean_operation_payload(
                 if m:
                     y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
                     row[df] = f"{y:04d}-{mo:02d}-{da:02d}"
-                    if not (1950 <= y <= now_year + 5):
+                    if y != 9999 and not (1950 <= y <= now_year + 5):
                         anomalies.append({"dataset": dataset, "item": str(row.get(key_fields[0]) or "-")[:32], "issue": f"日期年份异常({dv})"})
         for ak in ("financingAmount", "amount", "money"):
             av = row.get(ak)

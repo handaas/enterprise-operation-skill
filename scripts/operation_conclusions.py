@@ -264,10 +264,10 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             if isinstance(x, Mapping) and x.get("project")
         ) or "-"
         out.append(_mk(
-            "核心发现", conf, cs, "同赛道相似项目基准对标",
-            str(pb.get("summary_text") or f"归集同赛道相似项目 {tp_n} 家"),
+            "核心发现", conf, cs, "同类项目基准对标",
+            str(pb.get("summary_text") or f"归集同类项目 {tp_n} 家"),
             f"主导融资阶段：{pb.get('top_stage_text', '-')}；代表对标标杆：{top_names}",
-            "结合同赛道已上市与后期标杆企业对比产品线差异、资本化节奏及区域产业集群分布",
+            "结合同类已上市或处于后期融资阶段的企业对比产品线差异、资本化节奏及区域产业集群分布",
         ))
 
     for chk in (f.get("l4_cross_checks") or []):
@@ -276,7 +276,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             str(chk.get("severity") or "提示参考"), conf, cs, f"{chk.get('dimension', '工商司法核验')}",
             str(chk.get("signal") or "-"),
             str(chk.get("note") or "-"),
-            "交叉核对资本荣誉光环与司法风险底盘，防范高增长叙事掩盖隐性违约",
+            "交叉核对融资、上榜和司法记录，并按案号核对近期执行事项",
         ))
     return out
 

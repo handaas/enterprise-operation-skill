@@ -191,7 +191,7 @@ def build_peer_benchmark(similar_projects: List[Mapping[str, Any]], *, latest_su
     ]
 
     summary_text = (
-        f"同赛道归集 {total} 家相似项目：已上市/新三板 {listed_n} 家（约 {listed_n / total * 100:.1f}%）、"
+        f"共归集 {total} 家相似项目：已上市/新三板 {listed_n} 家（约 {listed_n / total * 100:.1f}%）、"
         f"并购/战投及后期 {strat_late_n} 家、成长期A/B轮 {ab_n} 家；"
         f"地域集聚（按企业名属地线索，可识别 {known_geo_total}/{total} 家）以 {top_regions_text} 为主（Top3 合计占可识别样本 {geo_top3_share}）。"
     )
@@ -258,40 +258,61 @@ def build_operation_forensics(
     peak_neg_month, peak_neg_val = max(neg_months, key=lambda x: x[1]) if neg_months else ("-", 0)
     total_neg = sum(v for _, v in neg_months)
 
-    # L4: Capital vs Risk divergence cross-check
+    # Capital vs Risk divergence cross-check (Current vs Historical dual-track)
     l4_cross: List[Dict[str, str]] = []
     if deep_probe_enabled:
         if dry_run and not probe_result:
             probe_result = {
                 "probed": True,
-                "reg_capital": "10,000 万元（样例）",
-                "paid_capital": "10,000 万元（样例）",
+                "reg_capital": "1 亿人民币（样例）",
+                "paid_capital": "1 亿人民币（样例）",
                 "holder_count": 6,
-                "risk_score": "86",
-                "risk_level": "低风险（样例）",
+                "stock_holder_count": 0,
                 "mortgage_count": 1,
-                "executed_count": 0,
+                "executed_count": 2,
+                "executed_current": 0,
+                "executed_historical": 2,
                 "dishonest_count": 0,
-                "court_count": 3,
+                "limited_count": 0,
+                "judgment_count": 12,
+                "judgment_current": 1,
+                "judgment_historical": 11,
+                "court_count": 5,
+                "court_current": 1,
+                "court_historical": 4,
+                "risk_verdict": "近 12 个月有涉诉或公告记录，需核对进展",
             }
         pr = dict(probe_result or {})
         if pr.get("probed"):
             mort = int(pr.get("mortgage_count") or 0)
             ex = int(pr.get("executed_count") or 0)
+            ex_cur = int(pr.get("executed_current") or 0)
+            ex_hist = int(pr.get("executed_historical") or 0)
             sx = int(pr.get("dishonest_count") or 0)
+            lim = int(pr.get("limited_count") or 0)
             kt = int(pr.get("court_count") or 0)
+            kt_cur = int(pr.get("court_current") or 0)
+            jd = int(pr.get("judgment_count") or 0)
+            jd_cur = int(pr.get("judgment_current") or 0)
+            sh_cnt = int(pr.get("stock_holder_count") or 0)
+            holder_txt = f"工商股东 {pr.get('holder_count', 0)} 名" + (f" / 流通股东 {sh_cnt} 名" if sh_cnt else "")
             l4_cross.append({
-                "dimension": "工商资本底座核验",
-                "signal": f"注册资本 {pr.get('reg_capital', '-')}｜实缴 {pr.get('paid_capital', '-')}｜股东 {pr.get('holder_count', 0)} 名",
+                "dimension": "工商登记资本核对",
+                "signal": f"注册资本 {pr.get('reg_capital', '-')}｜实缴 {pr.get('paid_capital', '-')}｜{holder_txt}",
                 "severity": "提示参考",
-                "note": "对比公开融资轮次与工商实缴资本变化，核查融资到位率。",
+                "note": "对比公开融资轮次与工商注册/实缴资本结构，核查资本到位率与股权治理底座。",
             })
-            div_sev = "高关注" if (sx > 0 or ex > 0) else ("中关注" if (mort > 0 and financing) else "提示参考")
+            div_sev = "高关注" if (sx > 0 or lim > 0 or ex_cur > 0) else ("中关注" if (mort > 0 or jd_cur > 0 or kt_cur > 0) else "提示参考")
+            verdict = str(pr.get("risk_verdict") or "常规关注")
             l4_cross.append({
-                "dimension": "资本扩张 vs 司法/抵质押背离校验",
-                "signal": f"风险评分 {pr.get('risk_score', '-')}({pr.get('risk_level', '-')})｜动产抵押 {mort} 笔｜被执行 {ex} / 失信 {sx} / 开庭 {kt}",
+                "dimension": "当前存续 vs 历史司法/抵质押背离校验",
+                "signal": (
+                    f"{verdict}｜失信 {sx} / 限高 {lim} / 动产抵押 {mort} 笔｜"
+                    f"被执行 近12月 {ex_cur} 条（历史 {ex_hist} / 累计 {ex}）｜"
+                    f"裁判文书 近12月 {jd_cur} 份（累计 {jd}）｜开庭公告 近期 {kt_cur} 条（累计 {kt}）"
+                ),
                 "severity": div_sev,
-                "note": "融资/上榜表象与资产抵押或司法暴露并列核验，避免单一经营热度误判。",
+                "note": "严格区分近12个月当前存续风险与12个月前历史陈案，避免单一热度指标或历史旧案误判当下履约状态。",
             })
 
     scale_map = {str(x.get("label") or ""): str(x.get("value") or "-") for x in (model.get("scale_kv") or []) if isinstance(x, Mapping)}
@@ -300,14 +321,19 @@ def build_operation_forensics(
     scale_parts = [p for p in (f"人员规模 {staff_txt}" if staff_txt != "-" else "", f"年营业额 {rev_txt}" if rev_txt != "-" else "") if p]
     scale_summary = "、".join(scale_parts) if scale_parts else "-"
     tax_rows = list(model.get("tax_quals") or [])
-    tax_grade = "、".join(str(t.get("grade") or t.get("name") or "") for t in tax_rows[:2] if str(t.get("grade") or t.get("name") or "").strip()) or (f"{len(tax_rows)} 项" if tax_rows else "-")
+    tax_names: List[str] = []
+    for t in tax_rows:
+        nm = str(t.get("qual_name") or t.get("资质全称") or t.get("grade") or t.get("name") or "").strip()
+        if nm and nm != "-" and nm not in tax_names:
+            tax_names.append(nm)
+    tax_grade = ("、".join(tax_names[:2]) + (f"（共 {len(tax_rows)} 项）" if len(tax_rows) > 2 else "")) if tax_names else (f"{len(tax_rows)} 项" if tax_rows else "-")
 
     peer_benchmark = build_peer_benchmark(similar_projects, latest_subject_round=str(latest_round))
 
     return {
         "deep_probe_enabled": bool(deep_probe_enabled),
         "dry_run": bool(dry_run),
-        "methodology": "融资节奏、复投机构、榜单含金量、同赛道相似项目对标与负面拐点拆解" + ("，并结合工商与司法记录核对。" if deep_probe_enabled else "。"),
+        "methodology": "融资节奏、复投机构、榜单级别、同赛道相似项目对标与负面拐点拆解" + ("，并结合工商与司法记录核对。" if deep_probe_enabled else "。"),
         "summary_kpis": {
             "financing_count": len(financing),
             "financing_rounds": len(financing),

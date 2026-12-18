@@ -12,6 +12,8 @@ import pathlib
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from mcp_server_wrapper import local_stdio_env
+
 # 单 MCP 闭环配置：生产环境严格仅连接当前 Skill 专属 MCP 服务（enterprise-operation-mcp-server）；
 # 仅在研发测试阶段显式设置 HANDAAS_ALLOW_EXPERIMENTAL_CROSS_MCP=1 时才允许跨源实验探查。
 OWN_ENV_PREFIX = 'ENTERPRISE_OPERATION'
@@ -87,13 +89,8 @@ def _get_connection(domain: str = "own") -> Optional[Dict[str, str]]:
     return _get_experimental_connection(domain)
 
 
-def _resolve_wrapper_path() -> Optional[pathlib.Path]:
-    here = pathlib.Path(__file__).resolve()
-    for base in (here.parents[1], here.parents[2] if len(here.parents) > 2 else here.parents[1]):
-        cand = base / "assets" / "mcp_server_wrapper.py"
-        if cand.is_file():
-            return cand
-    return None
+def _resolve_wrapper_path() -> pathlib.Path:
+    return pathlib.Path(__file__).resolve().parent / "mcp_server_wrapper.py"
 
 def _sys_exec() -> str:
     py = os.environ.get("HANDAAS_MCP_PYTHON", "").strip()
@@ -256,8 +253,8 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 wp = _resolve_wrapper_path()
                 sp = pathlib.Path(conn["server_path"])
-                args = [str(wp), str(sp)] if wp else [str(sp), "stdio"]
-                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent))
+                args = [str(wp), str(sp)]
+                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent), env=local_stdio_env())
                 r, w = await stack.enter_async_context(stdio_client(params))
             sess = await stack.enter_async_context(ClientSession(r, w))
             await sess.initialize()
@@ -274,51 +271,198 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
     return out
 
 
-async def _probe_async(enterprise: str) -> Dict[str, Any]:
-    ent_calls = [
-        ("base", "operation_insight_enterprise_base_info", {"keyword": enterprise}),
-        ("holder", "operation_insight_enterprise_holder_info", {"keyword": enterprise}),
-    ]
-    risk_calls = [
-        ("score", "enterprise_risk_insight_score", {"matchKeyword": enterprise, "keywordType": "name"}),
-        ("mortgage", "operation_insight_chattel_mortgage", {"matchKeyword": enterprise, "keywordType": "name"}),
-        ("litigation", "operation_insight_litigation_risk_profile", {"matchKeyword": enterprise, "keywordType": "name"}),
-    ]
-    ent_res, risk_res = await asyncio.gather(
-        _call_domain("enterprise", ent_calls),
-        _call_domain("enterprise-risk", risk_calls),
-        return_exceptions=True,
+def _to_int(val: Any) -> int:
+    if isinstance(val, bool) or val is None:
+        return 0
+    if isinstance(val, (int, float)):
+        return int(val)
+    try:
+        return int(float(str(val).replace(",", "").strip()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _fmt_money(val: Any) -> str:
+    """Format raw capital value or nested {value/amount, coinType} dict preserving upstream precision."""
+    if val in (None, "", "-", "—"):
+        return "-"
+    coin = "元"
+    num: Optional[float] = None
+    if isinstance(val, Mapping):
+        raw_coin = str(val.get("coinType") or val.get("currency") or "人民币").strip()
+        coin = raw_coin if raw_coin else "人民币"
+        raw_v = val.get("value") if val.get("value") not in (None, "") else val.get("amount")
+        if raw_v in (None, "", "-"):
+            return "-"
+        try:
+            num = float(str(raw_v).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return f"{raw_v} {coin}".strip()
+    elif isinstance(val, (int, float)) and not isinstance(val, bool):
+        num = float(val)
+        coin = "人民币"
+    else:
+        txt = " ".join(str(val).split())
+        return txt or "-"
+
+    if num is None or num <= 0:
+        return "0" if num == 0 else "-"
+    if num >= 1e8:
+        s = f"{num / 1e8:,.4f}".rstrip("0").rstrip(".")
+        return f"{s} 亿{coin}"
+    if num >= 1e4:
+        s = f"{num / 1e4:,.4f}".rstrip("0").rstrip(".")
+        return f"{s} 万{coin}"
+    s = f"{num:,.2f}".rstrip("0").rstrip(".")
+    return f"{s} {coin}"
+
+
+def _extract_enterprise_badges(tag: Mapping[str, Any]) -> List[str]:
+    badges: List[str] = []
+    flag_map = (
+        ("hasStock", "上市企业"),
+        ("isTopEnterprise", "行业头部企业"),
+        ("isUnicornEnterprise", "独角兽企业"),
+        ("isHighTechEnterprise", "高新技术企业"),
+        ("isGazelleEnterprise", "瞪羚企业"),
     )
-    ent_res = ent_res if isinstance(ent_res, dict) else {}
-    risk_res = risk_res if isinstance(risk_res, dict) else {}
+    for k, lbl in flag_map:
+        if tag.get(k) in (1, "1", True) and lbl not in badges:
+            badges.append(lbl)
+    for cls in (tag.get("enterpriseClassification") or []):
+        s = str(cls or "").strip()
+        if s and s not in badges:
+            badges.append(s)
+    return badges
 
-    base = _as_res(ent_res.get("base")) if isinstance(ent_res.get("base"), dict) else {}
-    info = base.get("base_info") if isinstance(base.get("base_info"), dict) else (base if isinstance(base, dict) else {})
-    holders = _first_list(ent_res.get("holder"))
 
-    sc = _as_res(risk_res.get("score")) if isinstance(risk_res.get("score"), dict) else {}
-    lt = _as_res(risk_res.get("litigation")) if isinstance(risk_res.get("litigation"), dict) else {}
-    lp = lt.get("profile") if isinstance(lt.get("profile"), dict) else (lt if isinstance(lt, dict) else {})
-    mortgages = _first_list(risk_res.get("mortgage"))
+def _build_probe_summary(
+    enterprise: str,
+    base_raw: Any,
+    holder_raw: Any,
+    mortgage_raw: Any,
+    litigation_raw: Any,
+) -> Dict[str, Any]:
+    from risk_time_split import analyze_risk_bundle_dual
 
+    base = _as_res(base_raw) if isinstance(base_raw, Mapping) else {}
+    if isinstance(base, Mapping) and base.get("_error"):
+        base = {}
+    info = base.get("base_info") if isinstance(base.get("base_info"), Mapping) else (base if isinstance(base, Mapping) else {})
+    tag = base.get("tag") if isinstance(base.get("tag"), Mapping) else {}
+    desc_obj = base.get("desc") if isinstance(base.get("desc"), Mapping) else {}
+    desc_text = str(desc_obj.get("desc") or "").strip()
+
+    h_obj = _as_res(holder_raw) if isinstance(holder_raw, Mapping) else {}
+    if isinstance(h_obj, Mapping) and h_obj.get("_error"):
+        h_obj = {}
+    holders = h_obj.get("holderList") if isinstance(h_obj.get("holderList"), list) else _first_list(h_obj)
+    stock_holders = h_obj.get("stockHolderList") if isinstance(h_obj.get("stockHolderList"), list) else []
+
+    lt = _as_res(litigation_raw) if isinstance(litigation_raw, Mapping) else {}
+    if isinstance(lt, Mapping) and lt.get("_error"):
+        lt = {}
+    lp = lt.get("profile") if isinstance(lt.get("profile"), Mapping) else (lt if isinstance(lt, Mapping) else {})
+
+    mort_obj = _as_res(mortgage_raw) if isinstance(mortgage_raw, Mapping) else {}
+    if isinstance(mort_obj, Mapping) and mort_obj.get("_error"):
+        mort_obj = {}
+    mortgages = _first_list(mort_obj)
+
+    dual = analyze_risk_bundle_dual(
+        litigation_profile=lp if lp else None,
+        chattel_mortgage=mort_obj if mortgages else None,
+    )
+    dims = dual.get("dimensions") or {}
+    enf_d = dims.get("enforcement") or {}
+    jd_d = dims.get("judgments") or {}
+    kt_d = dims.get("court_hearings") or {}
+
+    # Also inspect court announcements split from dual items
+    ca_cur = sum(int(x.get("count") or 0) for x in (dual.get("current_items") or []) if "法院公告" in str(x.get("category") or ""))
+    ca_hist = sum(int(x.get("count") or 0) for x in (dual.get("historical_items") or []) if "法院公告" in str(x.get("category") or ""))
+
+    ind = info.get("industry") if isinstance(info.get("industry"), Mapping) else {}
+    ind_parts = [str(ind.get(k) or "").strip() for k in ("firstIndustry", "secondIndustry", "thirdIndustry", "fourthIndustry") if str(ind.get(k) or "").strip()]
+    industry_chain = " > ".join(ind_parts) if ind_parts else "-"
+
+    business_tags = [str(x).strip() for x in (tag.get("businessTags") or []) if str(x).strip()]
+    badges = _extract_enterprise_badges(tag)
+
+    top_holders_list: List[Dict[str, str]] = []
+    src_holders = stock_holders if stock_holders else holders
+    for h in src_holders[:8]:
+        if not isinstance(h, Mapping):
+            continue
+        hn = str(h.get("holderName") or h.get("name") or h.get("stockHolderName") or "").strip()
+        hr = str(h.get("ratio") or h.get("shareRatio") or h.get("payRatio") or "-").strip()
+        if hn:
+            top_holders_list.append({"name": hn, "ratio": hr or "-"})
+
+    paid_raw = info.get("payAmountCount") or info.get("actualCapital") or info.get("paidCapital")
+    reg_raw = info.get("regCapital") or info.get("regCapitalValue")
+
+    probed = bool(info or holders or stock_holders or lp or mortgages)
     return {
-        "probed": bool(info or holders or sc or lp),
-        "reg_capital": _fmt_money(info.get("regCapital") or info.get("regCapitalValue")),
-        "paid_capital": _fmt_money(info.get("actualCapital") or info.get("paidCapital")),
+        "probed": probed,
+        "enterprise": enterprise,
+        "reg_capital": _fmt_money(reg_raw),
+        "paid_capital": _fmt_money(paid_raw),
+        "found_time": str(info.get("foundTime") or "-")[:10] if info.get("foundTime") else "-",
+        "oper_status": str(info.get("operStatus") or tag.get("operStatus") or "-"),
+        "enterprise_type": str(info.get("enterpriseType") or "-"),
+        "industry_chain": industry_chain,
+        "legal_rep": str(info.get("legalRepresentative") or "-"),
+        "social_credit_code": str(info.get("socialCreditCode") or "-"),
+        "address": str(info.get("address") or "-"),
+        "desc": desc_text,
+        "badges": badges,
+        "business_tags": business_tags,
+        "financing_series_tag": str(tag.get("financingSeries") or "-"),
         "holder_count": len(holders),
-        "risk_score": str(sc.get("score") or "-"),
-        "risk_level": str(sc.get("riskLevel") or sc.get("level") or "-"),
+        "stock_holder_count": len(stock_holders),
+        "top_holders": top_holders_list,
         "mortgage_count": len(mortgages),
-        "executed_count": int(lp.get("enforcementTotal") or lp.get("executedCount") or 0),
-        "dishonest_count": int(lp.get("edTotal") or lp.get("dishonestCount") or 0),
-        "court_count": int(lp.get("caKaitingTotal") or lp.get("courtCount") or 0),
+        "executed_count": _to_int(lp.get("enforcementTotal") or lp.get("executedCount")),
+        "executed_current": _to_int(enf_d.get("current")),
+        "executed_historical": _to_int(enf_d.get("historical")),
+        "executed_latest_current": str(enf_d.get("latest_current") or ""),
+        "executed_latest_historical": str(enf_d.get("latest_historical") or ""),
+        "dishonest_count": _to_int(lp.get("edTotal") or lp.get("dishonestCount")),
+        "limited_count": _to_int(lp.get("limitedTotal") or lp.get("limitHighCount")),
+        "judgment_count": _to_int(lp.get("jdTotal")),
+        "judgment_current": _to_int(jd_d.get("current")),
+        "judgment_historical": _to_int(jd_d.get("historical")),
+        "court_count": _to_int(lp.get("caKaitingTotal") or lp.get("courtCount")),
+        "court_current": _to_int(kt_d.get("current")),
+        "court_historical": _to_int(kt_d.get("historical")),
+        "announcement_count": _to_int(lp.get("caTotal")),
+        "announcement_current": ca_cur,
+        "announcement_historical": ca_hist,
+        "lian_count": _to_int(lp.get("caLianTotal")),
+        "risk_verdict": str(dual.get("verdict") or "-"),
+        "risk_dual_track": dual,
     }
 
 
 def probe_operation_capital_vs_risk(enterprise: str) -> Dict[str, Any]:
+    """Single-MCP capital base, enterprise profile & dual-track litigation/mortgage probe."""
     if not enterprise or enterprise == "-":
         return {"probed": False}
     try:
-        return asyncio.run(_probe_async(enterprise))
+        from common import call_tool_once
+        import mcp_client
+
+        def _call(tool: str, args: Dict[str, Any]) -> Any:
+            try:
+                return call_tool_once(mcp_client.call_tool, tool, args)
+            except Exception:
+                return {"_error": "调用失败"}
+
+        base_raw = _call("operation_insight_enterprise_base_info", {"keyword": enterprise})
+        holder_raw = _call("operation_insight_enterprise_holder_info", {"keyword": enterprise})
+        mortgage_raw = _call("operation_insight_chattel_mortgage", {"matchKeyword": enterprise, "keywordType": "name"})
+        litigation_raw = _call("operation_insight_litigation_risk_profile", {"matchKeyword": enterprise, "keywordType": "name"})
+        return _build_probe_summary(enterprise, base_raw, holder_raw, mortgage_raw, litigation_raw)
     except Exception:
         return {"probed": False}

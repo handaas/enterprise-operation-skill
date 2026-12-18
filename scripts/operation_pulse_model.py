@@ -136,7 +136,7 @@ def build_operation_pulse_model(payload: Mapping[str, Any], *, dry_run: bool = F
         {"label": "人员规模区间", "value": _text(scale.get("人员规模")), "hint": "算法识别人员规模"},
         {"label": "年营业额区间", "value": _text(scale.get("年营业额")), "hint": "公开统计营业额参考区间"},
         {"label": "上榜 / 融资次数", "value": f"{len(rank_rows)} 榜 / {len(fin_rows)} 轮", "hint": f"近期新获资质 {len(recent_quals)} 项"},
-        {"label": "税务资质 / 相似项目", "value": f"{len(tax_rows)} 项 / {len(sim_rows)} 个", "hint": "企业税务认定与同赛道参照项目"},
+        {"label": "税务资质 / 相似项目", "value": f"{len(tax_rows)} 项 / {len(sim_rows)} 个", "hint": "企业税务认定与同类项目"},
         {"label": "消极舆情单列计数", "value": str(neg_count) if neg_count is not None else "-", "hint": f"积极舆情 {pos_count}（禁止净额抵消）" if pos_count is not None else "舆情情感统计"},
     ]
 

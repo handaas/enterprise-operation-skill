@@ -83,7 +83,7 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
     if pb.get("financing_stage_dist"):
         charts.append(
             _chart_block(
-                f"同赛道相似项目融资阶段分布（共 {pb.get('total_peers', 0)} 家）",
+                f"同类项目融资阶段分布（共 {pb.get('total_peers', 0)} 家）",
                 "pie",
                 {
                     "type": "pie",
@@ -97,7 +97,7 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
         g_rev = geo_known_chart[::-1]
         charts.append(
             _chart_block(
-                "同赛道相似项目地域集聚 TOP8（按企业名属地线索）",
+                "同类项目地域集聚 TOP8（按企业名属地线索）",
                 "bar",
                 {"type": "bar", "orient": "h", "names": [str(x["region"]) for x in g_rev], "values": [int(x["count"]) for x in g_rev]},
             )
@@ -138,6 +138,18 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
         for t in model.get("tax_quals") or []
     ) or '<tr><td colspan="4" style="color:#64748b;">当前未返回税务认定资质。</td></tr>'
 
+    rank_all = list(model.get("rankings") or [])
+    rank_rows_html = "".join(
+        f'<tr><td><strong>{_esc(r["list_name"])}</strong></td><td>{_esc(r["list_type"])}</td>'
+        f'<td><span class="badge">{_esc(r["rank_display"])}</span></td><td>{_esc(r["year"])}</td>'
+        f'<td>{_esc(r["level"])}</td><td>{_esc(r["issuer"])}</td></tr>'
+        for r in rank_all
+    ) or '<tr><td colspan="6" style="color:#64748b;">当前未返回上榜记录。</td></tr>'
+
+    ent_prof = core.get("enterprise_profile") if isinstance(core.get("enterprise_profile"), Mapping) else {}
+    ent_badges = list(ent_prof.get("badges") or [])
+    biz_tags = list(ent_prof.get("business_tags") or [])[:24]
+
     enriched_peers = list(pb.get("enriched_peers") or [])
     sim_rows = "".join(
         f'<tr><td><strong>{_esc(s["project"])}</strong></td><td>{_esc(s["company"])}</td>'
@@ -151,14 +163,14 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
         stage_tr = "".join(
             f'<tr><td><strong>{_esc(x["stage"])}</strong></td><td>{_esc(x["count"])} 家</td><td><span class="badge">{_esc(x["share_text"])}</span></td><td>{_esc(x["examples"])}</td></tr>'
             for x in (pb.get("financing_stage_dist") or [])
-        )
+        ) or '<tr><td colspan="4" style="color:#64748b;">暂无阶段分布记录。</td></tr>'
         geo_tr = "".join(
             f'<tr><td><strong>{_esc(x["region"])}</strong></td><td>{_esc(x["count"])} 家</td><td><span class="badge">{_esc(x["share_text"])}</span></td><td>{_esc(x["examples"])}</td></tr>'
             for x in (pb.get("geo_concentration") or [])[:8]
-        )
+        ) or '<tr><td colspan="4" style="color:#64748b;">暂无地域分布记录。</td></tr>'
         peer_bench_html = (
             '<div class="card">'
-            f'<div class="panel-title">同赛道相似项目基准对标（聚合全量已返 {pb.get("total_peers", 0)} 家同行）</div>'
+            f'<div class="panel-title">同类项目基准对标（聚合全量已返 {pb.get("total_peers", 0)} 家同行）</div>'
             f'<div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">{_esc(pb.get("summary_text"))}</div>'
             '<div class="kpi-grid" style="margin-bottom:12px;">'
             f'<div class="kpi"><div class="kl">归集相似项目</div><div class="kv">{pb.get("total_peers", 0)} 家</div><div class="kh">自动聚合全量已返相似赛道样本</div></div>'
@@ -173,8 +185,6 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
             '</div>'
         )
 
-    hyg_txt = str(((payload.get("data_source") or {}).get("data_hygiene") or {}).get("summary_text") or "")
-    hyg_html = f'<div class="notice"><strong>数据问题发现以及处理方式：</strong>{_esc(hyg_txt)}</div>' if hyg_txt else ""
     l4_tbl_html = ""
     if deep_on and forensics.get("l4_cross_checks"):
         l4_rows_html = "".join(
@@ -193,6 +203,15 @@ def render_operation_pulse_html(payload: Mapping[str, Any]) -> str:
         f'{l4_tbl_html}'
         '</div>'
     )
+
+    extra_tags = (model.get("recent_quals") or []) + (model.get("product_tags") or []) + ent_badges + biz_tags
+    # Deduplicate preserving order
+    seen_et: set[str] = set()
+    uniq_extra_tags: List[str] = []
+    for tg in extra_tags:
+        if tg and tg not in seen_et:
+            seen_et.add(tg)
+            uniq_extra_tags.append(tg)
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -228,7 +247,7 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
 <div class="topbar">
   <div>
     <h1>{_esc(model.get('subject_name'))} · 企业经营脉搏与资本运作看板</h1>
-    <div class="sub">生成时间：{_esc(model.get('generated_at'))} | 涵盖榜单排名、融资轮次、近期动向、税务认定及舆情情感 | 离线自包含</div>
+    <div class="sub">生成时间：{_esc(model.get('generated_at'))} | 涵盖全量榜单排名、融资轮次、近期动向、税务认定、近期及历史风险与舆情情感 | 离线自包含</div>
   </div>
   <div class="actions">
     <button class="btn" onclick="document.body.classList.toggle('theme-dark')">深浅切换</button>
@@ -237,19 +256,19 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
 </div>
 <div class="wrap">
   {disc_html}
-  {hyg_html}
   <div class="kpi-grid">{kpi_html}</div>
   {charts_html}
   {peer_bench_html}
   {forensic_card_html}
   <div class="card">
-    <div class="panel-title">经营动向标签、近期新获资质与产品赛道</div>
+    <div class="panel-title">经营动向标签、主体认定资质与业务赛道</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">近期经营动向：</div>
     <div class="tags-wrap">{_badges(model.get('trend_tags') or [], 'badge-hot')}</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">近期新获资质与核心产品标签：</div>
-    <div class="tags-wrap">{_badges((model.get('recent_quals') or []) + (model.get('product_tags') or []))}</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">主体荣誉、近期新获资质与核心业务产品标签：</div>
+    <div class="tags-wrap">{_badges(uniq_extra_tags)}</div>
   </div>
-  <div class="card"><div class="panel-title">融资历程时间线</div><table><thead><tr><th>融资时间</th><th>轮次</th><th>金额</th><th>投资方</th></tr></thead><tbody>{fin_rows}</tbody></table></div>
+  <div class="card"><div class="panel-title">企业权威榜单全量明细（共 {len(rank_all)} 项）</div><table><thead><tr><th>榜单名称</th><th>榜单类型</th><th>排名</th><th>发布年份</th><th>级别</th><th>发布单位</th></tr></thead><tbody>{rank_rows_html}</tbody></table></div>
+  <div class="card"><div class="panel-title">融资历程时间线（共 {len(model.get('financing') or [])} 轮）</div><table><thead><tr><th>融资时间</th><th>轮次</th><th>金额</th><th>投资方</th></tr></thead><tbody>{fin_rows}</tbody></table></div>
   <div class="card"><div class="panel-title">税务认定资质与相似项目全量明细（共 {len(enriched_peers) if enriched_peers else len(model.get('similar_projects') or [])} 家）</div>
     <table><thead><tr><th>资质全称</th><th>纳税人名称</th><th>税号</th><th>有效期</th></tr></thead><tbody>{tax_rows}</tbody></table>
     <table style="margin-top:12px;"><thead><tr><th>相似项目</th><th>所属企业</th><th>最新轮次</th><th>融资阶段分组</th><th>属地线索</th><th>概述</th></tr></thead><tbody>{sim_rows}</tbody></table>
@@ -263,10 +282,9 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
     var c=frame.querySelector('.chart-canvas');if(!c)return;
     try{{
       var opt=handaasChartOption(JSON.parse(c.getAttribute('data-spec')||'null'));
-      if(!opt)return;c.style.display='block';
+      if(!opt)return;
       var ch=echarts.init(c);ch.setOption(opt);
-      frame.setAttribute('data-chart-state','interactive');
-      var st=frame.querySelector('.chart-static');if(st)st.style.display='none';
+      frame.setAttribute('data-chart-state','ready');
     }}catch(e){{}}
   }});
 }})();
