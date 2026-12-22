@@ -83,6 +83,14 @@
 | 多企业经营与赛道横向对标 | Word 专报 + JSON 数据 | 资本与榜单厚度、共同投资方、重合竞品圈层与舆情涉诉对照 |
 | 投研成长性与商业成熟度评估 | Word 专报 + JSON 数据 | 融资时间轴与轮次间隔、复投机构黏性、商业成熟度与赛道梯队 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| 迈瑞 vs 联影 企业经营与赛道横向对标报告 | [Word](examples/oper_compare_mindray_uih/企业经营情况对照报告_迈瑞_vs_联影.docx) · [JSON](examples/oper_compare_mindray_uih/data.json) · [说明](examples/oper_compare_mindray_uih/README.md) |
+| 深圳市大疆创新科技有限公司 投研成长性与商业成熟度深度评估 | [Word](examples/oper_growth_dji/企业成长性与商业成熟度专报_深圳市大疆创新科技有限公司.docx) · [JSON](examples/oper_growth_dji/data.json) · [说明](examples/oper_growth_dji/README.md) |
+| 深圳迈瑞生物医疗电子股份有限公司 企业经营分析报告 | [Word](examples/oper_mindray/企业经营与融资情况报告_深圳迈瑞生物医疗电子股份有限公司.docx) · [JSON](examples/oper_mindray/data.json) · [说明](examples/oper_mindray/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **估算体量仅作参考区间。** 人员规模与年营业额区间来自公开归集模型；对于未上市大型主体（如头部独角兽），若公开估算营收区间与人员、融资、榜单体量明显背离，报告会自动提示，请结合审计财报或尽调资料核实。

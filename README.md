@@ -102,15 +102,27 @@ python3 enterprise-operation-skill/scripts/verify_gate.py enterprise-operation-s
 | 横向对标 (`--compare`) | `企业经营与赛道横向对标专报_<主体>.docx` | `data.json` |
 | 成长性评估 (`--mode growth`) | `企业成长性与商业成熟度专报_<主体>.docx` | `data.json` |
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 迈瑞 vs 联影 企业经营与赛道横向对标报告 | `compare` | [Word](examples/oper_compare_mindray_uih/企业经营情况对照报告_迈瑞_vs_联影.docx) · [JSON](examples/oper_compare_mindray_uih/data.json) · [说明](examples/oper_compare_mindray_uih/README.md) |
+| 深圳市大疆创新科技有限公司 投研成长性与商业成熟度深度评估 | `growth` | [Word](examples/oper_growth_dji/企业成长性与商业成熟度专报_深圳市大疆创新科技有限公司.docx) · [JSON](examples/oper_growth_dji/data.json) · [说明](examples/oper_growth_dji/README.md) |
+| 深圳迈瑞生物医疗电子股份有限公司 企业经营分析报告 | `standard` | [Word](examples/oper_mindray/企业经营与融资情况报告_深圳迈瑞生物医疗电子股份有限公司.docx) · [JSON](examples/oper_mindray/data.json) · [说明](examples/oper_mindray/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 enterprise-operation-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规格说明
 │   └── mcp-tools-reference.md     # MCP 工具参考 — enterprise-operation-mcp-server
@@ -125,5 +137,7 @@ enterprise-operation-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [交付物规格说明（`enterprise-operation-skill`）](references/deliverable-spec.md)
 - [MCP 工具参考 — enterprise-operation-mcp-server](references/mcp-tools-reference.md)
