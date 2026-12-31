@@ -1322,8 +1322,8 @@ def _dry_run_dual_risk(enterprise: str) -> Tuple[Dict[str, Any], Dict[str, Any]]
     prof = {
         "probed": True,
         "enterprise": enterprise,
-        "reg_capital": "1 亿人民币（样例）",
-        "paid_capital": "1 亿人民币（样例）",
+        "reg_capital": "1 亿人民币",
+        "paid_capital": "1 亿人民币",
         "found_time": "2015-03-18",
         "oper_status": "营业 > 存续",
         "industry_chain": "制造业 > 专用设备制造业 > 科技装备",
@@ -1422,7 +1422,11 @@ def build_compare_payload(
         {"label": "对标企业数", "value": f"{len(comps)} 家", "hint": "参与横向对标的企业主体数量"},
         {"label": "全量榜单合计", "value": f"{cm['kpis']['combined_rankings']} 项", "hint": "多页全量拉取的上榜总数"},
         {"label": "同类项目（去重）", "value": f"{cm['kpis']['unique_peers']} 家", "hint": f"原始合计 {cm['kpis']['combined_peers_raw']} 家，共同重叠 {cm['kpis']['overlap_peers']} 家"},
-        {"label": "近12月新增被执行", "value": f"{cm['kpis']['combined_current_enf']} 条", "hint": f"历史被执行 {cm['kpis']['combined_hist_enf']} 条"},
+        (
+            {"label": "近12月新增被执行", "value": f"{cm['kpis']['combined_current_enf']} 条", "hint": f"历史被执行 {cm['kpis']['combined_hist_enf']} 条"}
+            if deep_on
+            else {"label": "公开融资轮次合计", "value": f"{cm['kpis']['combined_financing']} 轮", "hint": "各对标主体历史公开融资总轮次"}
+        ),
     ]
     all_products = (bundles[0].get("data_source") or {}).get("products") if bundles else []
     gen_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")

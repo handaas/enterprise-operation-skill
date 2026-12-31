@@ -16,8 +16,31 @@ _VISIBLE_MCP_RE = re.compile(r"(?:\bMCP\b|[a-z]+(?:-[a-z]+)*-mcp-server)", re.I)
 _VISIBLE_SKILL_META_RE = re.compile(
     r"(?:智能模式识别|当前自动启用|自动路由依据|识别依据：自动识别"
     r"|\b[a-z]+(?:-[a-z]+)+-skill\b|本\s*Skill|专项\s*Skill"
-    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具)",
+    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具"
+    r"|公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口|扩展接口|静态接口记录|登记接口返回|名录接口)",
     re.I,
+)
+
+_DRY_BODY_BADGE_RE = re.compile(
+    r"(?:【样例(?:演练)?[^】]*】|[（(]样例(?:演练|数据)?[）)]|[（(]离线样例[^）)]*[）)]|\[样例\])"
+)
+
+_DISABLED_DEEP_PHRASES = (
+    "融资与司法记录对照",
+    "工商资本与司法背离核验",
+    "工商资本底座",
+    "司法背离核验",
+    "司法/抵质押",
+    "当前存续 vs 历史司法",
+    "风险时效分层",
+    "近12月被执行",
+    "历史被执行",
+    "近期与历史风险记录",
+    "当前与历史风险记录",
+    "动产抵押",
+    "司法公示记录",
+    "司法公示实采",
+    "资本节奏与风险背离核验",
 )
 
 _VISIBLE_TIER_LEAK_RE = re.compile(
@@ -103,6 +126,101 @@ def _find_visible_tier_leaks(text: str) -> List[str]:
     return hits
 
 
+def _find_matches(rx: re.Pattern[str], text: str) -> List[str]:
+    if not text:
+        return []
+    hits: List[str] = []
+    for m in rx.finditer(text):
+        s = max(0, m.start() - 10)
+        e = min(len(text), m.end() + 12)
+        frag = " ".join(text[s:e].split())
+        if frag not in hits:
+            hits.append(frag)
+        if len(hits) >= 4:
+            break
+    return hits
+
+
+def _mask_raw_titles(text: str, data: Dict[str, Any]) -> str:
+    if not text or not data:
+        return text
+    titles: set[str] = set()
+    subj = data.get("subject") or {}
+    for k in ("enterprise", "matchKeyword", "match_raw"):
+        v = subj.get(k)
+        if isinstance(v, str) and len(v.strip()) >= 4:
+            titles.add(v.strip())
+    core = data.get("core_analysis") or {}
+    for key in ("enterprise_rankings", "similar_projects", "financing_info"):
+        for r in (core.get(key) or []):
+            if isinstance(r, dict):
+                for rv in r.values():
+                    if isinstance(rv, str) and len(rv.strip()) >= 6:
+                        titles.add(rv.strip())
+    masked = text
+    for t in sorted(titles, key=len, reverse=True):
+        if t in masked:
+            masked = masked.replace(t, " ")
+    return masked
+
+
+def _scan_core_sample_badges(obj: Any, path: str, hits: List[str]) -> None:
+    if len(hits) >= 6:
+        return
+    if isinstance(obj, str):
+        m = _DRY_BODY_BADGE_RE.search(obj)
+        if m:
+            hits.append(f"{path}:{m.group(0)}")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _scan_core_sample_badges(v, f"{path}.{k}", hits)
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _scan_core_sample_badges(item, f"{path}[{idx}]", hits)
+
+
+def _check_module_switch_and_sample_hygiene(
+    data: Dict[str, Any],
+    *,
+    deep_enabled: bool,
+    docx_text: str,
+    errors: List[str],
+    checks: Dict[str, Any],
+) -> None:
+    switch_errs: List[str] = []
+    sample_errs: List[str] = []
+    core = data.get("core_analysis") or {}
+
+    core_badge_hits: List[str] = []
+    _scan_core_sample_badges(core, "core_analysis", core_badge_hits)
+    if core_badge_hits:
+        sample_errs.append(f"data.json 业务记录混入样例徽章：{'；'.join(core_badge_hits[:4])}")
+    if docx_text:
+        hits = _find_matches(_DRY_BODY_BADGE_RE, docx_text)
+        if hits:
+            sample_errs.append(f"Word 专报正文/表格残留演练伪业务徽章：{'；'.join(hits)}")
+
+    if not deep_enabled:
+        if data.get("risk_dual_track"):
+            switch_errs.append("data.json 已关闭深度核验但 risk_dual_track 非空")
+        if core.get("enterprise_profile"):
+            switch_errs.append("data.json 已关闭深度核验但 core_analysis.enterprise_profile 非空")
+        forensics = core.get("operation_forensics") if isinstance(core.get("operation_forensics"), dict) else {}
+        if forensics.get("l4_cross_checks"):
+            switch_errs.append("data.json 已关闭深度核验但 operation_forensics.l4_cross_checks 非空")
+        if docx_text:
+            masked_txt = _mask_raw_titles(docx_text, data)
+            hits = [p for p in _DISABLED_DEEP_PHRASES if p in masked_txt]
+            if hits:
+                switch_errs.append(f"Word 专报已关闭工商资本与双轨司法核验但残留内容：{'、'.join(hits[:5])}")
+
+    checks["module_switch_hygiene_ok"] = len(switch_errs) == 0
+    checks["sample_fact_separation_ok"] = len(sample_errs) == 0
+    for err in switch_errs + sample_errs:
+        if err not in errors:
+            errors.append(err)
+
+
 def _check_cross_file_consistency(
     data: Dict[str, Any],
     *,
@@ -156,10 +274,20 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
         errors.append(f"目录存在多个 Word 文件（应仅保留 1 份最新专报）：{'、'.join(p.name for p in docx_files)}")
 
     data: Dict[str, Any] = {}
+    deep_enabled = True
     if data_json.is_file():
         data = json.loads(data_json.read_text(encoding="utf-8"))
         ds = data.get("data_source") or {}
+        core = data.get("core_analysis") or {}
+        enabled = ds.get("enabled_modules") or {}
+        forensics = core.get("operation_forensics") if isinstance(core.get("operation_forensics"), dict) else {}
+        deep_enabled = bool(
+            forensics.get("deep_probe_enabled")
+            if "deep_probe_enabled" in forensics
+            else enabled.get("deep_probe_enabled", True)
+        )
         checks["schema_version"] = data.get("schema_version") or "v3"
+        checks["deep_probe_enabled"] = deep_enabled
         checks["ai_insights_applied"] = bool(ds.get("ai_insights_applied"))
         if require_ai_insights and not checks["ai_insights_applied"]:
             errors.append("未检测到宿主 AI 深度研判注入（ai_insights_applied=false）")
@@ -223,6 +351,13 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
 
     if data:
         _check_cross_file_consistency(data, docx_text=docx_joined, errors=errors, checks=checks)
+        _check_module_switch_and_sample_hygiene(
+            data,
+            deep_enabled=deep_enabled,
+            docx_text=docx_joined,
+            errors=errors,
+            checks=checks,
+        )
 
     # Universal V3 30-point Word (.docx) + HTML JS hard-gate (cover, font, insights, appendices, zero leaks)
     _vg_scripts_dir = str(pathlib.Path(__file__).resolve().parent)

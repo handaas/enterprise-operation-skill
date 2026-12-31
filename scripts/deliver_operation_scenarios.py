@@ -35,10 +35,18 @@ from v2_visual_kit import (
     DOMAIN_GLOSSARY,
     V2_ENHANCE_CSS,
     _extract_caliber,
+    get_domain_glossary,
     highlight_conclusion_html,
     highlight_conclusion_markdown,
     sanitize_scope_copy,
 )
+
+
+def _get_scenario_glossary(mode: str, *, deep_on: bool = True) -> List[Tuple[str, str]]:
+    items = list(_SCENARIO_GLOSSARY.get(mode) or [])
+    if deep_on:
+        return items
+    return [(t, d) for t, d in items if t != "近期与历史风险记录"]
 
 # --------------------------------------------------------------------------- #
 # Scenario-specific Glossaries
@@ -442,30 +450,41 @@ def render_compare_cockpit_html(payload: Mapping[str, Any]) -> str:
         + '</div>'
         for c in comps
     )
-    blocks.append(
-        '<section class="card" id="sec-risk">'
-        + _sh("风险时效分层对比（当前存续 / 近12月 vs 历史已结）", "横向对照各主体近12个月新增实质风险与12个月前历史陈案，严禁新旧混谈", "当前风险 · 历史风险双轨")
-        + '<table><thead><tr><th>对标主体</th><th>综合风险分层定性</th><th>被执行(近12月/历史)</th><th>裁判文书(近12月/累计)</th><th>法院公告(近12月/累计)</th><th>开庭公告(近期/累计)</th><th>失信/限高/动产抵押</th></tr></thead>'
-        + f'<tbody>{risk_tr}</tbody></table>'
-        + f'<div class="dual-grid">{dual_cards}</div>'
-        + '</section>'
+    deep_on = bool(
+        m.get("deep_probe_enabled")
+        if "deep_probe_enabled" in m
+        else ((ds.get("enabled_modules") or {}).get("deep_probe_enabled", True))
     )
+    if deep_on:
+        blocks.append(
+            '<section class="card" id="sec-risk">'
+            + _sh("风险时效分层对比（当前存续 / 近12月 vs 历史已结）", "横向对照各主体近12个月新增实质风险与12个月前历史陈案，严禁新旧混谈", "当前风险 · 历史风险双轨")
+            + '<table><thead><tr><th>对标主体</th><th>综合风险分层定性</th><th>被执行(近12月/历史)</th><th>裁判文书(近12月/累计)</th><th>法院公告(近12月/累计)</th><th>开庭公告(近期/累计)</th><th>失信/限高/动产抵押</th></tr></thead>'
+            + f'<tbody>{risk_tr}</tbody></table>'
+            + f'<div class="dual-grid">{dual_cards}</div>'
+            + '</section>'
+        )
 
     # 04 Panoramic Matrix + 6 Visual Charts
     rk_breakdown_hint = " ｜ ".join(f"{c['short_name']} {c['rankings_fetched']}项" for c in comps)
+    kpi4_html = (
+        f'<div class="kpi"><div class="label">近12月新增被执行 / 历史</div><div class="val">{kpis.get("combined_current_enf", 0)} / {kpis.get("combined_hist_enf", 0)} 条</div><div class="hint">合计失信 {sum(c["risk"]["dishonest"] for c in comps)} / 限高 {sum(c["risk"]["limited"] for c in comps)} / 抵押 {sum(c["risk"]["mortgage"] for c in comps)}</div></div>'
+        if deep_on
+        else f'<div class="kpi"><div class="label">公开融资轮次合计</div><div class="val">{kpis.get("combined_financing", 0)} 轮</div><div class="hint">覆盖参与对标企业全量历史公开融资</div></div>'
+    )
     kpi_html = (
         '<div class="kpi-grid">'
         f'<div class="kpi"><div class="label">参与对标企业</div><div class="val">{kpis.get("enterprise_count", len(comps))} 家</div><div class="hint">{" ｜ ".join(c["short_name"] for c in comps)}</div></div>'
         f'<div class="kpi"><div class="label">全量权威榜单合计</div><div class="val">{kpis.get("combined_rankings", 0)} 项</div><div class="hint">{_esc(rk_breakdown_hint)}</div></div>'
         f'<div class="kpi"><div class="label">同类项目穿透</div><div class="val">{kpis.get("combined_peers_raw", 0)} 家（去重 {kpis.get("unique_peers", 0)}）</div><div class="hint">共同重叠生态竞品 {kpis.get("overlap_peers", 0)} 家</div></div>'
-        f'<div class="kpi"><div class="label">近12月新增被执行 / 历史</div><div class="val">{kpis.get("combined_current_enf", 0)} / {kpis.get("combined_hist_enf", 0)} 条</div><div class="hint">合计失信 {sum(c["risk"]["dishonest"] for c in comps)} / 限高 {sum(c["risk"]["limited"] for c in comps)} / 抵押 {sum(c["risk"]["mortgage"] for c in comps)}</div></div>'
+        f'{kpi4_html}'
         '</div>'
     )
     matrix_tr = "".join(
         f'<tr><td><strong>{_esc(c["name"])}</strong><div style="font-size:11px;color:var(--muted);">成立：{_esc(c["found_time"])} ｜ 发源地：{_esc(c["brand_origin"])} ｜ 标签：{_esc(c["badges_display"])}</div></td>'
         f'<td>{_esc(c["staff_scale"])}<div style="font-size:11px;color:var(--muted);">营业额：{_esc(c["annual_turnover"])}</div></td>'
-        f'<td>{_esc(c["paid_capital"])}<div style="font-size:11px;color:var(--muted);">注册：{_esc(c["reg_capital"])}</div></td>'
-        f'<td class="num-col">{c["rankings_fetched"]}/{c["rankings_total"]} 项<div style="font-size:11px;color:var(--muted);">{_esc(c["best_rank_display"])}</div></td>'
+        + (f'<td>{_esc(c["paid_capital"])}<div style="font-size:11px;color:var(--muted);">注册：{_esc(c["reg_capital"])}</div></td>' if deep_on else "")
+        + f'<td class="num-col">{c["rankings_fetched"]}/{c["rankings_total"]} 项<div style="font-size:11px;color:var(--muted);">{_esc(c["best_rank_display"])}</div></td>'
         f'<td class="num-col">{c["financing_count"]} 轮<div style="font-size:11px;color:var(--muted);">最新：{_esc(c["latest_round"])}</div></td>'
         f'<td class="num-col">{c["similar_fetched"]}/{c["similar_total"]} 家<div style="font-size:11px;color:var(--muted);">上市标杆 {c["peer_listed_count"]} 家</div></td>'
         f'<td>{_esc(c["tax_count"])} 项<div style="font-size:11px;color:var(--muted);">始于 {_esc(c["tax_earliest"])}（约 {c["tax_years"]} 年）</div></td>'
@@ -474,22 +493,26 @@ def render_compare_cockpit_html(payload: Mapping[str, Any]) -> str:
     ) or '<tr class="empty-row"><td colspan="8" style="color:var(--muted);">暂无对标企业记录。</td></tr>'
 
     chart_cards = [
-        _chart_card_html("五维经营实力相对雷达图", "按对标组最高值归一化（相对推算，满分100）", charts.get("radar") or {}),
+        _chart_card_html("五维经营实力相对雷达图" if deep_on else "四维经营实力相对雷达图", "按对标组最高值归一化（相对推算，满分100）", charts.get("radar") or {}),
         _chart_card_html("同类项目融资阶段结构对比", "全量拉取各主体同类项目横向比较", charts.get("stage_bar") or {}),
-        _chart_card_html("司法风险时效分层横向对比", "区分近12月新增与12月前历史记录", charts.get("risk_dual_bar") or {}),
+    ]
+    if deep_on and charts.get("risk_dual_bar"):
+        chart_cards.append(_chart_card_html("司法风险时效分层横向对比", "区分近12月新增与12月前历史记录", charts.get("risk_dual_bar") or {}))
+    chart_cards.extend([
         _chart_card_html("近12个月积极舆情月度走势对比", "按自然月对比正面声量波动", charts.get("sentiment_pos_line") or {}),
         _chart_card_html("近12个月消极舆情独立走势对比", "负面舆情严格单列对比，不做抵消", charts.get("sentiment_neg_line") or {}),
-    ]
+    ])
     if charts.get("geo_bar"):
         chart_cards.append(_chart_card_html("同类项目地域集聚对比 TOP 8", "按同行企业名属地线索聚合", charts["geo_bar"]))
 
+    cap_th = "<th>实缴 / 注册资本</th>" if deep_on else ""
     blocks.append(
         '<section class="card" id="sec-matrix">'
         + _sh("全景经营指标矩阵与多维可视化对标", "覆盖经营体量、资本情况、榜单厚度、同赛道生态、税务资历与舆情走势", "全量实采 · 横向对标")
         + kpi_html
         + '<div class="card-head-row" style="margin-top:14px;"><div class="panel-title" style="margin:0;border:0;padding:0;"><span>核心经营指标横向对照表</span></div>'
         + f'<button class="btn-mini" onclick="exportScenarioCsv(\'cmpMatrixTbl\',\'经营对标矩阵_{_esc(sname)}.csv\')">导出 CSV</button></div>'
-        + '<table id="cmpMatrixTbl"><thead><tr><th>对标主体与资质标签</th><th>人员规模 / 营业额</th><th>实缴 / 注册资本</th><th>权威榜单</th><th>公开融资</th><th>同类企业</th><th>税务资质</th><th>舆情(积极/消极)</th></tr></thead>'
+        + f'<table id="cmpMatrixTbl"><thead><tr><th>对标主体与资质标签</th><th>人员规模 / 营业额</th>{cap_th}<th>权威榜单</th><th>公开融资</th><th>同类企业</th><th>税务资质</th><th>舆情(积极/消极)</th></tr></thead>'
         + f'<tbody>{matrix_tr}</tbody></table>'
         + f'<div class="chart-grid" style="margin-top:14px;">{"".join(chart_cards)}</div>'
         + '</section>'
@@ -597,7 +620,7 @@ def render_compare_cockpit_html(payload: Mapping[str, Any]) -> str:
     blocks.append(
         '<section class="card" id="sec-glossary">'
         + _sh("指标口径与专业术语注释", "统一多主体对标口径定义，辅助投研与战略决策团队准确解读", "术语注释")
-        + _glossary_html(_SCENARIO_GLOSSARY["compare"])
+        + _glossary_html(_get_scenario_glossary("compare", deep_on=deep_on))
         + '</section>'
     )
 
@@ -605,7 +628,7 @@ def render_compare_cockpit_html(payload: Mapping[str, Any]) -> str:
         ("#v2-exec", "主要发现"),
         ("#sec-caliber", "口径与边界"),
         ("#sec-hygiene", "数据清洗"),
-        ("#sec-risk", "近期及历史风险"),
+        *([("#sec-risk", "近期及历史风险")] if deep_on else []),
         ("#sec-matrix", "全景与图表"),
         ("#sec-ranks", "榜单与融资"),
         ("#sec-peers", "同类项目分布"),
@@ -670,27 +693,33 @@ def render_growth_cockpit_html(payload: Mapping[str, Any]) -> str:
     )
 
     # 03 Dual-Track Risk Screening
-    dual_html = render_risk_dual_track_html(risk.get("dual_raw") or {}) or '<div style="font-size:12.5px;color:var(--muted);">当前及历史公开维度未检出异常或涉诉记录。</div>'
-    risk_dim_rows = [
-        ("被执行人", risk.get("enf_current", 0), risk.get("enf_historical", 0), risk.get("enf_total", 0), f"近12月最新 {risk.get('enf_latest_cur', '-')} / 历史最新 {risk.get('enf_latest_hist', '-')}"),
-        ("裁判文书", risk.get("jd_current", 0), risk.get("jd_historical", 0), risk.get("jd_total", 0), "高研发科技企业需核验原被告及知产维权占比"),
-        ("法院公告", risk.get("ca_current", 0), risk.get("ca_historical", 0), risk.get("ca_total", 0), "区分送达/开庭公告与实质败诉"),
-        ("开庭公告", risk.get("kt_current", 0), risk.get("kt_historical", 0), risk.get("kt_total", 0), "按案号年份与开庭日期归类近期/历史"),
-        ("失信 / 限高 / 动产抵押", f"{risk.get('dishonest', 0)} / {risk.get('limited', 0)} / {risk.get('mortgage', 0)}", 0, risk.get("dishonest", 0) + risk.get("limited", 0) + risk.get("mortgage", 0), "一票否决级红线与核心资产抵质押状态"),
-    ]
-    risk_tr = "".join(
-        f'<tr><td><strong>{_esc(r[0])}</strong></td><td class="num-col">{_esc(r[1])}</td>'
-        f'<td class="num-col">{_esc(r[2])}</td><td class="num-col">{_esc(r[3])}</td><td>{_esc(r[4])}</td></tr>'
-        for r in risk_dim_rows
+    deep_on = bool(
+        m.get("deep_probe_enabled")
+        if "deep_probe_enabled" in m
+        else ((ds.get("enabled_modules") or {}).get("deep_probe_enabled", True))
     )
-    blocks.append(
-        '<section class="card" id="sec-risk">'
-        + _sh("风险记录核查（当前存续 / 近12月 vs 历史已结）", "严格剥离历史旧案，聚焦近12个月新增被执行与活跃诉讼进展", "当前风险 · 历史风险双轨")
-        + dual_html
-        + '<table style="margin-top:12px;"><thead><tr><th>风险维度</th><th>当前存续 / 近12月</th><th>历史已结 / 12月前</th><th>累计公开披露</th><th>投研核验提示</th></tr></thead>'
-        + f'<tbody>{risk_tr}</tbody></table>'
-        + '</section>'
-    )
+    if deep_on:
+        dual_html = render_risk_dual_track_html(risk.get("dual_raw") or {}) or '<div style="font-size:12.5px;color:var(--muted);">当前及历史公开维度未检出异常或涉诉记录。</div>'
+        risk_dim_rows = [
+            ("被执行人", risk.get("enf_current", 0), risk.get("enf_historical", 0), risk.get("enf_total", 0), f"近12月最新 {risk.get('enf_latest_cur', '-')} / 历史最新 {risk.get('enf_latest_hist', '-')}"),
+            ("裁判文书", risk.get("jd_current", 0), risk.get("jd_historical", 0), risk.get("jd_total", 0), "高研发科技企业需核验原被告及知产维权占比"),
+            ("法院公告", risk.get("ca_current", 0), risk.get("ca_historical", 0), risk.get("ca_total", 0), "区分送达/开庭公告与实质败诉"),
+            ("开庭公告", risk.get("kt_current", 0), risk.get("kt_historical", 0), risk.get("kt_total", 0), "按案号年份与开庭日期归类近期/历史"),
+            ("失信 / 限高 / 动产抵押", f"{risk.get('dishonest', 0)} / {risk.get('limited', 0)} / {risk.get('mortgage', 0)}", 0, risk.get("dishonest", 0) + risk.get("limited", 0) + risk.get("mortgage", 0), "一票否决级红线与核心资产抵质押状态"),
+        ]
+        risk_tr = "".join(
+            f'<tr><td><strong>{_esc(r[0])}</strong></td><td class="num-col">{_esc(r[1])}</td>'
+            f'<td class="num-col">{_esc(r[2])}</td><td class="num-col">{_esc(r[3])}</td><td>{_esc(r[4])}</td></tr>'
+            for r in risk_dim_rows
+        )
+        blocks.append(
+            '<section class="card" id="sec-risk">'
+            + _sh("风险记录核查（当前存续 / 近12月 vs 历史已结）", "严格剥离历史旧案，聚焦近12个月新增被执行与活跃诉讼进展", "当前风险 · 历史风险双轨")
+            + dual_html
+            + '<table style="margin-top:12px;"><thead><tr><th>风险维度</th><th>当前存续 / 近12月</th><th>历史已结 / 12月前</th><th>累计公开披露</th><th>投研核验提示</th></tr></thead>'
+            + f'<tbody>{risk_tr}</tbody></table>'
+            + '</section>'
+        )
 
     # 04 Commercial Maturity, Financing Timeline & Product Moat
     kpi_html = (
@@ -758,12 +787,16 @@ def render_growth_cockpit_html(payload: Mapping[str, Any]) -> str:
         chart_cards.append(_chart_card_html("近12个月舆情月度走势（积极 vs 消极）", f"负面峰值月：{m.get('peak_neg_month', '-')}", charts["sentiment_line"]))
     if charts.get("sentiment_pie"):
         chart_cards.append(_chart_card_html("全量舆情情感结构分布", f"总计 {m.get('sent_total', 0)} 条，消极单列 {m.get('sent_neg', 0)} 条（约 {m.get('sent_neg_pct', 0)}%）", charts["sentiment_pie"]))
-    if charts.get("risk_dual_bar"):
+    if deep_on and charts.get("risk_dual_bar"):
         chart_cards.append(_chart_card_html("司法涉诉时效分层（当前近12月 vs 历史已结）", "严防历史陈案掩盖当下真实履约状态", charts["risk_dual_bar"]))
 
     blocks.append(
         '<section class="card" id="sec-charts">'
-        + _sh("六维可视化图谱：榜单地位、赛道生态、舆情与双轨风控", "全部图表支持交互悬停并已内置离线静态矢量图", f"{len(chart_cards)} 幅核心图谱")
+        + _sh(
+            "六维可视化图谱：榜单地位、赛道生态、舆情与双轨风控" if deep_on else "多维可视化图谱：榜单地位、赛道生态与舆情走势",
+            "全部图表支持交互悬停并已内置离线静态矢量图",
+            f"{len(chart_cards)} 幅核心图谱",
+        )
         + f'<div class="chart-grid">{"".join(chart_cards)}</div>'
         + '</section>'
     )
@@ -825,7 +858,7 @@ def render_growth_cockpit_html(payload: Mapping[str, Any]) -> str:
     blocks.append(
         '<section class="card" id="sec-glossary">'
         + _sh("指标口径与专业术语注释", "投研成长性评估专有口径说明", "术语注释")
-        + _glossary_html(_SCENARIO_GLOSSARY["growth"])
+        + _glossary_html(_get_scenario_glossary("growth", deep_on=deep_on))
         + '</section>'
     )
 
@@ -833,9 +866,9 @@ def render_growth_cockpit_html(payload: Mapping[str, Any]) -> str:
         ("#v2-exec", "主要发现"),
         ("#sec-caliber", "口径与边界"),
         ("#sec-hygiene", "数据清洗"),
-        ("#sec-risk", "司法记录核查"),
+        *([("#sec-risk", "司法记录核查")] if deep_on else []),
         ("#sec-maturity", "融资与护城河"),
-        ("#sec-charts", "六维图谱"),
+        ("#sec-charts", "六维图谱" if deep_on else "多维图谱"),
         ("#sec-ranks", "全量榜单"),
         ("#sec-peers", "同类产品企业"),
         ("#sec-glossary", "术语注释"),
@@ -968,28 +1001,30 @@ def build_compare_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
     _table(ws4, r4 + 1, s_headers, s_rows, [14] + [16] * (2 * len(comps)), center_cols={1})
     ws4.freeze_panes = "A5"
 
-    # Sheet 5: 近期及历史风险时效对比
-    ws5 = wb.create_sheet("近期及历史风险时效对比")
-    r5 = _banner(ws5, 7, f"{sname} · 当前存续/近12月 vs 历史已结近期及历史风险对比", "严格按12个月时间窗口分层，优先核验当前存续与近12个月新增记录")
-    ws5.cell(r5, 1, "一、各主体近期及历史风险汇总").font = _SEC_FONT
-    r5 = _table(
-        ws5, r5 + 1,
-        ["企业", "综合分层定性", "被执行(近12月/历史)", "裁判文书(近12月/累计)", "法院公告(近12月/累计)", "开庭公告(近期/累计)", "失信/限高/抵押"],
-        [[c["name"], c["risk"]["verdict"], f"{c['risk']['enf_current']} / {c['risk']['enf_historical']}", f"{c['risk']['jd_current']} / {c['risk']['jd_total']}", f"{c['risk']['ca_current']} / {c['risk']['ca_total']}", f"{c['risk']['kt_current']} / {c['risk']['kt_total']}", f"{c['risk']['dishonest']} / {c['risk']['limited']} / {c['risk']['mortgage']}"] for c in comps],
-        [28, 34, 18, 18, 18, 18, 16], wrap_cols={2}, center_cols={3, 4, 5, 6, 7},
-    )
-    ws5.cell(r5, 1, "二、分项明细（当前 vs 历史）").font = _SEC_FONT
-    d_rows: List[List[Any]] = []
-    for c in comps:
-        for it in (c["risk"].get("current_items") or []):
-            d_rows.append([c["short_name"], "当前存续 / 近12月", it.get("category"), it.get("count"), it.get("label")])
-        for it in (c["risk"].get("historical_items") or []):
-            d_rows.append([c["short_name"], "历史已结 / 12月前", it.get("category"), it.get("count"), it.get("label")])
-    _table(ws5, r5 + 1, ["企业", "时效层级", "风险类别", "条数", "核查详情"], d_rows, [14, 20, 22, 10, 60], wrap_cols={5}, center_cols={1, 2, 4})
-    ws5.freeze_panes = "A5"
+    cmp_deep = bool(m.get("deep_probe_enabled", ((payload.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True)))
+    if cmp_deep:
+        # Sheet 5: 近期及历史风险时效对比
+        ws5 = wb.create_sheet("近期及历史风险时效对比")
+        r5 = _banner(ws5, 7, f"{sname} · 当前存续/近12月 vs 历史已结近期及历史风险对比", "严格按12个月时间窗口分层，优先核验当前存续与近12个月新增记录")
+        ws5.cell(r5, 1, "一、各主体近期及历史风险汇总").font = _SEC_FONT
+        r5 = _table(
+            ws5, r5 + 1,
+            ["企业", "综合分层定性", "被执行(近12月/历史)", "裁判文书(近12月/累计)", "法院公告(近12月/累计)", "开庭公告(近期/累计)", "失信/限高/抵押"],
+            [[c["name"], c["risk"]["verdict"], f"{c['risk']['enf_current']} / {c['risk']['enf_historical']}", f"{c['risk']['jd_current']} / {c['risk']['jd_total']}", f"{c['risk']['ca_current']} / {c['risk']['ca_total']}", f"{c['risk']['kt_current']} / {c['risk']['kt_total']}", f"{c['risk']['dishonest']} / {c['risk']['limited']} / {c['risk']['mortgage']}"] for c in comps],
+            [28, 34, 18, 18, 18, 18, 16], wrap_cols={2}, center_cols={3, 4, 5, 6, 7},
+        )
+        ws5.cell(r5, 1, "二、分项明细（当前 vs 历史）").font = _SEC_FONT
+        d_rows: List[List[Any]] = []
+        for c in comps:
+            for it in (c["risk"].get("current_items") or []):
+                d_rows.append([c["short_name"], "当前存续 / 近12月", it.get("category"), it.get("count"), it.get("label")])
+            for it in (c["risk"].get("historical_items") or []):
+                d_rows.append([c["short_name"], "历史已结 / 12月前", it.get("category"), it.get("count"), it.get("label")])
+        _table(ws5, r5 + 1, ["企业", "时效层级", "风险类别", "条数", "核查详情"], d_rows, [14, 20, 22, 10, 60], wrap_cols={5}, center_cols={1, 2, 4})
+        ws5.freeze_panes = "A5"
 
     # Sheet 6: 口径清洗与术语注释
-    _append_caliber_sheet(wb, title_prefix=sname, cf=m.get("caliber_formal") or {}, hyg=m.get("data_hygiene") or {}, glossary=_SCENARIO_GLOSSARY["compare"])
+    _append_caliber_sheet(wb, title_prefix=sname, cf=m.get("caliber_formal") or {}, hyg=m.get("data_hygiene") or {}, glossary=_get_scenario_glossary("compare", deep_on=cmp_deep))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(output_path))
@@ -1092,19 +1127,28 @@ def build_growth_workbook(payload: Mapping[str, Any], output_path: pathlib.Path)
     )
     ws4.freeze_panes = "A5"
 
+    gr_deep = bool(m.get("deep_probe_enabled", ((payload.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True)))
     # Sheet 5: 舆情趋势与近期及历史风险
-    ws5 = wb.create_sheet("舆情趋势与近期及历史风险")
-    r5 = _banner(ws5, 4, f"{name} · 近12个月舆情走势与当前/历史近期及历史风险排雷", f"切分点：{risk.get('cutoff_date', '-')} ｜ {wording(str(risk.get('verdict', '-')))}")
-    ws5.cell(r5, 1, "一、风险时效分层明细（当前存续/近12月 vs 历史已结）").font = _SEC_FONT
-    dual_rows = [
-        ["当前存续 / 近12月", it.get("category"), it.get("count"), it.get("label")]
-        for it in (risk.get("current_items") or [])
-    ] + [
-        ["历史已结 / 12月前", it.get("category"), it.get("count"), it.get("label")]
-        for it in (risk.get("historical_items") or [])
-    ]
-    r5 = _table(ws5, r5 + 1, ["时效层级", "风险类别", "涉及条数", "核查详情"], dual_rows, [22, 24, 12, 64], wrap_cols={4}, center_cols={1, 3})
-    ws5.cell(r5, 1, "二、近12个月舆情月度走势（积极 vs 消极单列）").font = _SEC_FONT
+    ws5 = wb.create_sheet("舆情趋势与近期及历史风险" if gr_deep else "舆情月度趋势")
+    r5 = _banner(
+        ws5,
+        4,
+        f"{name} · 近12个月舆情走势与当前/历史近期及历史风险排雷" if gr_deep else f"{name} · 近12个月舆情月度走势",
+        f"切分点：{risk.get('cutoff_date', '-')} ｜ {wording(str(risk.get('verdict', '-')))}" if gr_deep else "消极舆情保持独立计数，不与积极声量抵消",
+    )
+    if gr_deep:
+        ws5.cell(r5, 1, "一、风险时效分层明细（当前存续/近12月 vs 历史已结）").font = _SEC_FONT
+        dual_rows = [
+            ["当前存续 / 近12月", it.get("category"), it.get("count"), it.get("label")]
+            for it in (risk.get("current_items") or [])
+        ] + [
+            ["历史已结 / 12月前", it.get("category"), it.get("count"), it.get("label")]
+            for it in (risk.get("historical_items") or [])
+        ]
+        r5 = _table(ws5, r5 + 1, ["时效层级", "风险类别", "涉及条数", "核查详情"], dual_rows, [22, 24, 12, 64], wrap_cols={4}, center_cols={1, 3})
+        ws5.cell(r5, 1, "二、近12个月舆情月度走势（积极 vs 消极单列）").font = _SEC_FONT
+    else:
+        ws5.cell(r5, 1, "一、近12个月舆情月度走势（积极 vs 消极单列）").font = _SEC_FONT
     _table(
         ws5, r5 + 1,
         ["月份", "积极舆情", "消极舆情(单列)", "备注"],
@@ -1114,7 +1158,7 @@ def build_growth_workbook(payload: Mapping[str, Any], output_path: pathlib.Path)
     ws5.freeze_panes = "A5"
 
     # Sheet 6: 口径清洗与术语注释
-    _append_caliber_sheet(wb, title_prefix=name, cf=m.get("caliber_formal") or {}, hyg=m.get("data_hygiene") or {}, glossary=_SCENARIO_GLOSSARY["growth"])
+    _append_caliber_sheet(wb, title_prefix=name, cf=m.get("caliber_formal") or {}, hyg=m.get("data_hygiene") or {}, glossary=_get_scenario_glossary("growth", deep_on=gr_deep))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(output_path))
@@ -1405,7 +1449,7 @@ def _attach_cover_bg(paragraph, bg_png: bytes) -> None:
     drawing.append(anchor)
 
 
-def _add_cover(doc: docx.Document, *, subject_name: str, cover_tag: str, subtitle: str, gen_date: str, dry_run: bool, bg_png: Optional[bytes]) -> None:
+def _add_cover(doc: docx.Document, *, subject_name: str, cover_tag: str, subtitle: str, gen_date: str, dry_run: bool, bg_png: Optional[bytes], deep_on: bool = True) -> None:
     p_en = doc.add_paragraph()
     p_en.paragraph_format.space_before = Pt(4)
     p_en.paragraph_format.space_after = Pt(4)
@@ -1440,7 +1484,7 @@ def _add_cover(doc: docx.Document, *, subject_name: str, cover_tag: str, subtitl
     meta_rows = [
         ("分析主体", subject_name),
         ("报告定位", cover_tag),
-        ("数据形态", "离线样例演练数据" if dry_run else "公开企业经营与司法公示实采"),
+        ("数据形态", "离线样例演练数据" if dry_run else ("公开企业经营与司法公示实采" if deep_on else "公开企业经营与投融资实采")),
         ("生成日期", gen_date),
     ]
     for lk, lv in meta_rows:
@@ -1472,6 +1516,13 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
     ds = payload.get("data_source") or {}
     gen_date = str(ds.get("generated_at") or "")[:10] or "-"
     is_dry = bool(ds.get("dry_run"))
+    ds_enabled = (ds.get("enabled_modules") or {}) if isinstance(ds, Mapping) else {}
+    _op_forensics = core.get("operation_forensics") if isinstance(core.get("operation_forensics"), Mapping) else {}
+    deep_on = bool(
+        _op_forensics.get("deep_probe_enabled")
+        if "deep_probe_enabled" in _op_forensics
+        else ds_enabled.get("deep_probe_enabled", True)
+    )
 
     doc = docx.Document()
     sec0 = doc.sections[0]
@@ -1492,7 +1543,8 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
     if mode == "compare":
         m = core.get("operation_compare") or {}
         sname = str(m.get("subject_name") or "企业经营横向对标")
-        _add_cover(doc, subject_name=sname, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"))
+        cmp_deep = bool(m.get("deep_probe_enabled", deep_on))
+        _add_cover(doc, subject_name=sname, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"), deep_on=cmp_deep)
         _style_run(sec0.header.paragraphs[0].add_run(f"{sname} · {meta['docx_prefix']}"), size=8.0, color=_MUTED)
 
         def _add_sub_h(txt: str) -> None:
@@ -1502,34 +1554,51 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
             ps.paragraph_format.keep_with_next = True
             _style_run(ps.add_run(txt), size=10.2, bold=True, color=_NAVY)
 
-        _add_sec_heading(doc, "一、经营指标与司法记录对照", "严格切分近12个月当前存续风险与12个月前历史陈案")
         comps = list(m.get("competitors") or [])
-        _add_sub_h("1.1 企业经营规模、实缴资本、报道与司法记录")
-        _add_styled_table(
-            doc,
-            ["对标企业", "规模/营业额", "实缴资本", "榜单/融资", "同类企业", "消极舆情", "近12月被执行/历史"],
-            [[c["short_name"], f"{c['staff_scale']} / {c['annual_turnover']}", c["paid_capital"], f"{c['rankings_fetched']}榜 / {c['financing_count']}轮", f"{c['similar_fetched']}家(上市{c['peer_listed_count']})", f"{c['sent_neg']}条({c['sent_neg_pct']}%)", f"{c['risk']['enf_current']} / {c['risk']['enf_historical']}条"] for c in comps],
-            [2.4, 2.8, 2.3, 2.2, 2.5, 2.2, 2.6],
-        )
-        _add_sub_h("1.2 近期及历史司法记录与经营动向")
-        risk_cmp_rows: List[List[str]] = []
-        for c in comps:
-            rk = c.get("risk") or {}
-            cur_txt = "；".join(str(x.get("label") or "") for x in (rk.get("current_items") or [])[:3]) or "无当前存续或近12月新增风险"
-            hist_txt = "；".join(str(x.get("label") or "") for x in (rk.get("historical_items") or [])[:3]) or "无12个月前历史司法风险"
-            risk_cmp_rows.append([
-                c["short_name"],
-                wording(str(rk.get("verdict") or "-")),
-                cur_txt,
-                hist_txt,
-                c.get("trend_tags_display") or "-",
-            ])
-        _add_styled_table(
-            doc,
-            ["对标企业", "风险定性", "近12月/存续风险", "12个月前历史已结", "近期经营动态标签"],
-            risk_cmp_rows,
-            [2.0, 3.0, 4.4, 4.2, 3.4],
-        )
+        if cmp_deep:
+            _add_sec_heading(doc, "一、经营指标与司法记录对照", "严格切分近12个月当前存续风险与12个月前历史陈案")
+            _add_sub_h("1.1 企业经营规模、实缴资本、报道与司法记录")
+            _add_styled_table(
+                doc,
+                ["对标企业", "规模/营业额", "实缴资本", "榜单/融资", "同类企业", "消极舆情", "近12月被执行/历史"],
+                [[c["short_name"], f"{c['staff_scale']} / {c['annual_turnover']}", c["paid_capital"], f"{c['rankings_fetched']}榜 / {c['financing_count']}轮", f"{c['similar_fetched']}家(上市{c['peer_listed_count']})", f"{c['sent_neg']}条({c['sent_neg_pct']}%)", f"{c['risk']['enf_current']} / {c['risk']['enf_historical']}条"] for c in comps],
+                [2.4, 2.8, 2.3, 2.2, 2.5, 2.2, 2.6],
+            )
+            _add_sub_h("1.2 近期及历史司法记录与经营动向")
+            risk_cmp_rows: List[List[str]] = []
+            for c in comps:
+                rk = c.get("risk") or {}
+                cur_txt = "；".join(str(x.get("label") or "") for x in (rk.get("current_items") or [])[:3]) or "无当前存续或近12月新增风险"
+                hist_txt = "；".join(str(x.get("label") or "") for x in (rk.get("historical_items") or [])[:3]) or "无12个月前历史司法风险"
+                risk_cmp_rows.append([
+                    c["short_name"],
+                    wording(str(rk.get("verdict") or "-")),
+                    cur_txt,
+                    hist_txt,
+                    c.get("trend_tags_display") or "-",
+                ])
+            _add_styled_table(
+                doc,
+                ["对标企业", "风险定性", "近12月/存续风险", "12个月前历史已结", "近期经营动态标签"],
+                risk_cmp_rows,
+                [2.0, 3.0, 4.4, 4.2, 3.4],
+            )
+        else:
+            _add_sec_heading(doc, "一、核心经营指标横向对照", "涵盖经营规模、权威榜单、公开融资、同类企业与舆情表现")
+            _add_sub_h("1.1 企业经营规模、榜单、融资与报道对照")
+            _add_styled_table(
+                doc,
+                ["对标企业", "规模/营业额", "榜单/融资", "同类企业", "税务资质", "消极舆情"],
+                [[c["short_name"], f"{c['staff_scale']} / {c['annual_turnover']}", f"{c['rankings_fetched']}榜 / {c['financing_count']}轮", f"{c['similar_fetched']}家(上市{c['peer_listed_count']})", f"{c['tax_count']}项", f"{c['sent_neg']}条({c['sent_neg_pct']}%)"] for c in comps],
+                [2.6, 3.4, 2.8, 3.2, 2.2, 2.8],
+            )
+            _add_sub_h("1.2 近期经营动向标签对照")
+            _add_styled_table(
+                doc,
+                ["对标企业", "近期经营动态标签"],
+                [[c["short_name"], c.get("trend_tags_display") or "-"] for c in comps],
+                [3.6, 13.4],
+            )
         for idx, (cid, ctitle, _svg, _w) in enumerate(extracted[:6], start=1):
             if png_map.get(cid):
                 _add_figure(doc, f"图 {idx}：{ctitle}", png_map[cid])
@@ -1713,20 +1782,29 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
         _add_styled_table(doc, ["口径项", "详细说明"], [["数据范围", cf.get("data_scope")], ["参考依据", cf.get("reference_basis")], ["需要注意的点", cf.get("attention_text")]], [3.4, 13.6])
 
         _add_sec_heading(doc, "指标口径与专业术语注释", "")
-        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in _SCENARIO_GLOSSARY["compare"]], [4.2, 12.8])
+        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in _get_scenario_glossary("compare", deep_on=cmp_deep)], [4.2, 12.8])
 
     elif mode == "growth":
         m = core.get("operation_growth") or {}
         name = str(m.get("subject_name") or "目标企业")
-        _add_cover(doc, subject_name=name, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"))
+        gr_deep = bool(m.get("deep_probe_enabled", deep_on))
+        _add_cover(doc, subject_name=name, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"), deep_on=gr_deep)
         _style_run(sec0.header.paragraphs[0].add_run(f"{name} · {meta['docx_prefix']}"), size=8.0, color=_MUTED)
 
-        risk = m.get("risk") or {}
-        _add_sec_heading(doc, "一、当前与历史风险记录", f"阶段定性：{m.get('maturity_stage', '-')} ｜ 切分点：{risk.get('cutoff_date', '-')} ｜ {wording(str(risk.get('verdict', '-')))}")
-        dual_rows = [["当前/近12月", x.get("category"), str(x.get("count")), x.get("label")] for x in (risk.get("current_items") or [])] + [["历史/12月前", x.get("category"), str(x.get("count")), x.get("label")] for x in (risk.get("historical_items") or [])]
-        _add_styled_table(doc, ["时效层级", "风险类别", "条数", "详情说明"], dual_rows, [2.6, 3.4, 1.4, 9.6])
+        _cn_nums = ("一", "二", "三", "四", "五", "六")
+        _g_sec = 0
+        def _g_head(title: str, sub: str = "") -> None:
+            nonlocal _g_sec
+            _add_sec_heading(doc, f"{_cn_nums[_g_sec]}、{title}", sub)
+            _g_sec += 1
 
-        _add_sec_heading(doc, "二、全量融资时间轴与代表榜单", f"融资 {len(m.get('financing_timeline') or [])} 轮 ｜ 榜单 {len(m.get('rankings') or [])}/{m.get('rankings_total', 0)} 项")
+        risk = m.get("risk") or {}
+        if gr_deep:
+            _g_head("当前与历史风险记录", f"阶段定性：{m.get('maturity_stage', '-')} ｜ 切分点：{risk.get('cutoff_date', '-')} ｜ {wording(str(risk.get('verdict', '-')))}")
+            dual_rows = [["当前/近12月", x.get("category"), str(x.get("count")), x.get("label")] for x in (risk.get("current_items") or [])] + [["历史/12月前", x.get("category"), str(x.get("count")), x.get("label")] for x in (risk.get("historical_items") or [])]
+            _add_styled_table(doc, ["时效层级", "风险类别", "条数", "详情说明"], dual_rows, [2.6, 3.4, 1.4, 9.6])
+
+        _g_head("全量融资时间轴与代表榜单", f"融资 {len(m.get('financing_timeline') or [])} 轮 ｜ 榜单 {len(m.get('rankings') or [])}/{m.get('rankings_total', 0)} 项")
         _add_styled_table(
             doc,
             ["轮序", "融资日期", "轮次", "融资金额", "间隔", "参投机构"],
@@ -1740,13 +1818,13 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
             [4.8, 2.8, 1.4, 1.4, 2.0, 4.6],
         )
 
-        _add_sec_heading(doc, "三、核心可视化图谱", "榜单排名、同类项目、报道走势与司法记录")
+        _g_head("核心可视化图谱", "榜单排名、同类项目、报道走势与司法记录" if gr_deep else "榜单排名、同类项目与报道走势")
         for idx, (cid, ctitle, _svg, _w) in enumerate(extracted[:6], start=1):
             if png_map.get(cid):
                 _add_figure(doc, f"图 {idx}：{ctitle}", png_map[cid])
 
         pb = m.get("peer_benchmark") or {}
-        _add_sec_heading(doc, f"四、同类产品企业格局基准（共 {pb.get('total_peers', 0)} 家）", str(pb.get("summary_text") or ""))
+        _g_head(f"同类产品企业格局基准（共 {pb.get('total_peers', 0)} 家）", str(pb.get("summary_text") or ""))
         _add_styled_table(
             doc,
             ["融资阶段分组", "家数", "占比推算", "代表竞品"],
@@ -1759,23 +1837,30 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
         _add_styled_table(doc, ["口径项", "详细说明"], [["数据范围", cf.get("data_scope")], ["参考依据", cf.get("reference_basis")], ["需要注意的点", cf.get("attention_text")]], [3.4, 13.6])
 
         _add_sec_heading(doc, "指标口径与专业术语注释", "")
-        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in _SCENARIO_GLOSSARY["growth"]], [4.2, 12.8])
+        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in _get_scenario_glossary("growth", deep_on=gr_deep)], [4.2, 12.8])
 
     else:  # standard
         pulse = core.get("operation_pulse") or {}
         forensics = core.get("operation_forensics") or {}
         pb = forensics.get("peer_benchmark") or {}
         name = str(pulse.get("subject_name") or (payload.get("subject") or {}).get("enterprise") or "目标企业")
-        _add_cover(doc, subject_name=name, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"))
+        _add_cover(doc, subject_name=name, cover_tag=meta["cover_tag"], subtitle=meta["docx_prefix"], gen_date=gen_date, dry_run=is_dry, bg_png=png_map.get("cover_bg"), deep_on=deep_on)
         _style_run(sec0.header.paragraphs[0].add_run(f"{name} · {meta['docx_prefix']}"), size=8.0, color=_MUTED)
 
+        _cn_nums = ("一", "二", "三", "四", "五", "六")
+        _s_sec = 0
+        def _s_head(title: str, sub: str = "") -> None:
+            nonlocal _s_sec
+            _add_sec_heading(doc, f"{_cn_nums[_s_sec]}、{title}", sub)
+            _s_sec += 1
+
         dual = payload.get("risk_dual_track") if isinstance(payload.get("risk_dual_track"), Mapping) else {}
-        if dual and (dual.get("current_items") or dual.get("historical_items")):
-            _add_sec_heading(doc, "一、风险时效分层（当前近12月 vs 历史已结）", f"切分点：{dual.get('cutoff_date', '-')} ｜ {wording(str(dual.get('verdict', '-')))}")
+        if deep_on and dual and (dual.get("current_items") or dual.get("historical_items")):
+            _s_head("风险时效分层（当前近12月 vs 历史已结）", f"切分点：{dual.get('cutoff_date', '-')} ｜ {wording(str(dual.get('verdict', '-')))}")
             drows = [["当前/近12月", x.get("category"), str(x.get("count")), x.get("label")] for x in (dual.get("current_items") or [])] + [["历史/12月前", x.get("category"), str(x.get("count")), x.get("label")] for x in (dual.get("historical_items") or [])]
             _add_styled_table(doc, ["时效层级", "风险类别", "条数", "核查详情"], drows, [2.6, 3.4, 1.4, 9.6])
 
-        _add_sec_heading(doc, "二、核心量化指标与可视化图谱", "经营规模、报道量、行业榜单及同类项目融资与地域分布")
+        _s_head("核心量化指标与可视化图谱", "经营规模、报道量、行业榜单及同类项目融资与地域分布")
         _add_styled_table(
             doc,
             ["指标名称", "当前值", "口径说明"],
@@ -1786,7 +1871,7 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
             if png_map.get(cid):
                 _add_figure(doc, f"图 {idx}：{ctitle}", png_map[cid])
 
-        _add_sec_heading(doc, f"三、权威榜单全量明细（共 {len(pulse.get('rankings') or [])} 项）", "")
+        _s_head(f"权威榜单全量明细（共 {len(pulse.get('rankings') or [])} 项）", "")
         _add_styled_table(
             doc,
             ["榜单名称", "类型", "排名", "年份", "级别", "发布单位"],
@@ -1797,7 +1882,7 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
         fin_rows = list(pulse.get("financing") or [])
         tax_rows = list(pulse.get("tax_quals") or [])
         if fin_rows or tax_rows:
-            _add_sec_heading(doc, f"四、历轮融资历程与税务信用资质（融资 {len(fin_rows)} 轮 / 税务 {len(tax_rows)} 项）", "")
+            _s_head(f"历轮融资历程与税务信用资质（融资 {len(fin_rows)} 轮 / 税务 {len(tax_rows)} 项）", "")
             if fin_rows:
                 _add_styled_table(
                     doc,
@@ -1814,7 +1899,7 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
                 )
 
         if int(pb.get("total_peers") or 0) > 0:
-            _add_sec_heading(doc, f"五、同类项目基准对标（共 {pb.get('total_peers', 0)} 家）", str(pb.get("summary_text") or ""))
+            _s_head(f"同类项目基准对标（共 {pb.get('total_peers', 0)} 家）", str(pb.get("summary_text") or ""))
             _add_styled_table(
                 doc,
                 ["融资阶段分组", "家数", "占比推算", "代表项目"],
@@ -1832,7 +1917,7 @@ def build_operation_docx(payload: Mapping[str, Any], output_path: pathlib.Path, 
         )
 
         _add_sec_heading(doc, "指标口径与专业术语注释", "")
-        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in DOMAIN_GLOSSARY], [4.2, 12.8])
+        _add_styled_table(doc, ["专业术语 / 指标", "口径定义与解读提示"], [[t, d] for t, d in get_domain_glossary(payload)], [4.2, 12.8])
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(output_path))

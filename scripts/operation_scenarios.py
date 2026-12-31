@@ -487,23 +487,38 @@ def build_operation_compare_model(
         score -= min(20.0, r["jd_current"] * 1.5 + r["ca_current"] * 0.6 + r["kt_current"] * 0.3)
         return round(max(15.0, score), 1)
 
+    deep_on = all(
+        bool(((b.get("data_source") or {}).get("enabled_modules") or {}).get("deep_probe_enabled", True))
+        for b in enterprise_bundles
+    ) if enterprise_bundles else True
+
     radar_indicators = [
         {"name": "权威榜单影响力", "max": 100},
         {"name": "公开融资记录对应的评分", "max": 100},
         {"name": "同类项目数量", "max": 100},
         {"name": "正面报道量", "max": 100},
-        {"name": "近期司法记录对应的评分", "max": 100},
     ]
+    if deep_on:
+        radar_indicators.append({"name": "近期司法记录对应的评分", "max": 100})
     radar_series = [
         {
             "name": c["short_name"],
-            "value": [
-                round(c["rankings_total"] / max_rk * 100.0, 1),
-                round(c["financing_count"] / max_fin * 100.0, 1),
-                round(c["similar_fetched"] / max_sim * 100.0, 1),
-                round(c["sent_pos"] / max_pos * 100.0, 1),
-                _cleanliness_score(c),
-            ],
+            "value": (
+                [
+                    round(c["rankings_total"] / max_rk * 100.0, 1),
+                    round(c["financing_count"] / max_fin * 100.0, 1),
+                    round(c["similar_fetched"] / max_sim * 100.0, 1),
+                    round(c["sent_pos"] / max_pos * 100.0, 1),
+                    _cleanliness_score(c),
+                ]
+                if deep_on
+                else [
+                    round(c["rankings_total"] / max_rk * 100.0, 1),
+                    round(c["financing_count"] / max_fin * 100.0, 1),
+                    round(c["similar_fetched"] / max_sim * 100.0, 1),
+                    round(c["sent_pos"] / max_pos * 100.0, 1),
+                ]
+            ),
         }
         for c in comp_summaries
     ]
@@ -515,7 +530,21 @@ def build_operation_compare_model(
             "names": active_stages,
             "series": [{"name": c["short_name"], "data": [c["stage_counts"].get(st, 0) for st in active_stages]} for c in comp_summaries],
         },
-        "risk_dual_bar": {
+        "sentiment_pos_line": {
+            "type": "line",
+            "area": False,
+            "x": shared_months,
+            "series": [{"name": f"{c['short_name']}(积极)", "data": [c["trend_pos"].get(mo, 0) for mo in shared_months]} for c in comp_summaries],
+        },
+        "sentiment_neg_line": {
+            "type": "line",
+            "area": False,
+            "x": shared_months,
+            "series": [{"name": f"{c['short_name']}(消极)", "data": [c["trend_neg"].get(mo, 0) for mo in shared_months]} for c in comp_summaries],
+        },
+    }
+    if deep_on:
+        charts["risk_dual_bar"] = {
             "type": "bar",
             "names": ["近12月被执行", "历史被执行", "近12月裁判", "近期开庭", "近12月公告"],
             "series": [
@@ -531,20 +560,7 @@ def build_operation_compare_model(
                 }
                 for c in comp_summaries
             ],
-        },
-        "sentiment_pos_line": {
-            "type": "line",
-            "area": False,
-            "x": shared_months,
-            "series": [{"name": f"{c['short_name']}(积极)", "data": [c["trend_pos"].get(mo, 0) for mo in shared_months]} for c in comp_summaries],
-        },
-        "sentiment_neg_line": {
-            "type": "line",
-            "area": False,
-            "x": shared_months,
-            "series": [{"name": f"{c['short_name']}(消极)", "data": [c["trend_neg"].get(mo, 0) for mo in shared_months]} for c in comp_summaries],
-        },
-    }
+        }
     if top8_regions:
         charts["geo_bar"] = {
             "type": "bar",
@@ -559,7 +575,11 @@ def build_operation_compare_model(
     full_joined = "、".join(c["name"] for c in comp_summaries)
 
     scale_cmp = "；".join(
-        f"「{c['short_name']}」人员规模 {c['staff_scale']}、年营业额 {c['annual_turnover']}、实缴资本 {c['paid_capital']}、权威上榜 {c['rankings_fetched']}/{c['rankings_total']} 项、融资 {c['financing_count']} 轮"
+        (
+            f"「{c['short_name']}」人员规模 {c['staff_scale']}、年营业额 {c['annual_turnover']}、实缴资本 {c['paid_capital']}、权威上榜 {c['rankings_fetched']}/{c['rankings_total']} 项、融资 {c['financing_count']} 轮"
+            if deep_on
+            else f"「{c['short_name']}」人员规模 {c['staff_scale']}、年营业额 {c['annual_turnover']}、权威上榜 {c['rankings_fetched']}/{c['rankings_total']} 项、融资 {c['financing_count']} 轮"
+        )
         for c in comp_summaries
     )
     peer_cmp = "；".join(
@@ -574,9 +594,28 @@ def build_operation_compare_model(
         f"「{c['short_name']}」近12月新增被执行 {c['risk']['enf_current']} 条（历史 {c['risk']['enf_historical']} 条）、近12月裁判 {c['risk']['jd_current']} 份、近期开庭 {c['risk']['kt_current']} 条（失信 {c['risk']['dishonest']} / 限高 {c['risk']['limited']} / 动产抵押 {c['risk']['mortgage']}）"
         for c in comp_summaries
     )
+    fin_cmp = "；".join(
+        f"「{c['short_name']}」公开融资 {c['financing_count']} 轮（最新：{c['latest_round']}）"
+        for c in comp_summaries
+    )
 
     ov_examples = "、".join(f"「{x['project']}」" for x in overlapping_peers[:4])
     tax_cmp_str = "；".join(f"「{c['short_name']}」{c['tax_summary']}" for c in comp_summaries)
+    third_card = (
+        {
+            "tone": "warn" if any(c["risk"]["enf_current"] > 0 for c in comp_summaries) else "accent",
+            "tag": "风险时效分层对比",
+            "title": "当前存续 vs 历史已结涉诉显著分化",
+            "body": f"{risk_cmp}。通过近12个月与历史记录分别列示，便于核查近期履约情况，建议对近12个月新增被执行与在诉案件做专项核验。",
+        }
+        if deep_on
+        else {
+            "tone": "accent",
+            "tag": "公开融资与资本活跃度",
+            "title": f"合计公开融资 {sum(c['financing_count'] for c in comp_summaries)} 轮 · 共同参投机构 {len(shared_investors)} 家",
+            "body": f"{fin_cmp}。建议结合历轮融资节奏、参投机构重合度与榜单背书综合评估各方资本化进度。",
+        }
+    )
     exec_cards = [
         {
             "tone": "navy",
@@ -594,12 +633,7 @@ def build_operation_compare_model(
                    if overlapping_peers else "按所属企业和项目名称比对，本次未发现共同列出的项目。")
             ),
         },
-        {
-            "tone": "warn" if any(c["risk"]["enf_current"] > 0 for c in comp_summaries) else "accent",
-            "tag": "风险时效分层对比",
-            "title": "当前存续 vs 历史已结涉诉显著分化",
-            "body": f"{risk_cmp}。通过近12个月与历史记录分别列示，便于核查近期履约情况，建议对近12个月新增被执行与在诉案件做专项核验。",
-        },
+        third_card,
         {
             "tone": "accent",
             "tag": "报道量与税务资历",
@@ -611,7 +645,7 @@ def build_operation_compare_model(
     findings_actions = [
         {
             "问题类型": "多主体分页上限校准与全量拉取",
-            "发现情况": f"对标企业榜单与相似项目接口单页上限为 10 条，本次已通过自动多页遍历全量拉取：{'；'.join(pagination_bits)}。",
+            "发现情况": f"对标企业榜单与相似项目单页上限为 10 条，本次已通过自动多页遍历全量拉取：{'；'.join(pagination_bits)}。",
             "处理方式": "全部榜单与同类项目已按企业主体完成主键去重并对齐至统一融资阶段与地域口径。",
         },
         {
@@ -630,23 +664,40 @@ def build_operation_compare_model(
         "summary_text": f"共核查 {len(comp_summaries)} 家对标主体原始记录 {hygiene_raw} 条（清洗可用 {hygiene_clean} 条，去重 {hygiene_dedup} 条），聚合去重唯一同赛道项目 {len(peer_index)} 家，识别重合竞品 {len(overlapping_peers)} 家。",
     }
 
-    attn_points = [
-        "公开性边界：对标结论基于公开企业经营动态、榜单、融资、税务资质、舆情及司法公示数据，未公开内部经营报表与涉密协议不在覆盖范围。",
-        "统计口径分层：人员规模与年营业额属于公开归集参考区间，不可替代经审计年报；五维雷达得分为参与对标主体间的相对推算值。",
-        "司法与抵质押记录按时间分类。优先核对近 12 个月新增及当前仍有效的记录，另列更早的历史记录。",
-        "舆情与重合口径：消极舆情保持原始计数单列披露；共同列出的同类项目按归属企业名/项目名归一化匹配，反映生态交集程度。",
-    ]
-    caliber_formal = {
-        "data_scope": (
-            f"横向对标主体为「{full_joined}」共 {len(comp_summaries)} 家企业；全量覆盖经营规模、权威榜单、历轮融资、税务资质、品牌动向、"
-            f"同类项目、12个月舆情趋势及当前与历史司法记录。采集覆盖：{'；'.join(pagination_bits)}。"
-        ),
-        "reference_basis": "公开企业经营体量与品牌档案、全量权威上榜记录、历史公开投融资与税务认定、全量同类项目、近12个月舆情情感与司法公示记录。",
-        "attention_points": attn_points,
-        "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
-    }
+    if deep_on:
+        attn_points = [
+            "公开性边界：对标结论基于公开企业经营动态、榜单、融资、税务资质、舆情及司法公示数据，未公开内部经营报表与涉密协议不在覆盖范围。",
+            "统计口径分层：人员规模与年营业额属于公开归集参考区间，不可替代经审计年报；五维雷达得分为参与对标主体间的相对推算值。",
+            "司法与抵质押记录按时间分类。优先核对近 12 个月新增及当前仍有效的记录，另列更早的历史记录。",
+            "舆情与重合口径：消极舆情保持原始计数单列披露；共同列出的同类项目按归属企业名/项目名归一化匹配，反映生态交集程度。",
+        ]
+        caliber_formal = {
+            "data_scope": (
+                f"横向对标主体为「{full_joined}」共 {len(comp_summaries)} 家企业；全量覆盖经营规模、权威榜单、历轮融资、税务资质、品牌动向、"
+                f"同类项目、12个月舆情趋势及当前与历史司法记录。采集覆盖：{'；'.join(pagination_bits)}。"
+            ),
+            "reference_basis": "公开企业经营体量与品牌档案、全量权威上榜记录、历史公开投融资与税务认定、全量同类项目、近12个月舆情情感与司法公示记录。",
+            "attention_points": attn_points,
+            "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        }
+    else:
+        attn_points = [
+            "公开性边界：对标结论基于公开企业经营动态、榜单、融资、税务资质及舆情公示数据，未公开内部经营报表与涉密协议不在覆盖范围。",
+            "统计口径分层：人员规模与年营业额属于公开归集参考区间，不可替代经审计年报；多维雷达得分为参与对标主体间的相对推算值。",
+            "舆情与重合口径：消极舆情保持原始计数单列披露；共同列出的同类项目按归属企业名/项目名归一化匹配，反映生态交集程度。",
+        ]
+        caliber_formal = {
+            "data_scope": (
+                f"横向对标主体为「{full_joined}」共 {len(comp_summaries)} 家企业；全量覆盖经营规模、权威榜单、历轮融资、税务资质、品牌动向、"
+                f"同类项目与12个月舆情趋势。采集覆盖：{'；'.join(pagination_bits)}。"
+            ),
+            "reference_basis": "公开企业经营体量与品牌档案、全量权威上榜记录、历史公开投融资与税务认定、全量同类项目与近12个月舆情情感统计。",
+            "attention_points": attn_points,
+            "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        }
 
     return {
+        "deep_probe_enabled": deep_on,
         "subject_name": names_joined,
         "full_names": [c["name"] for c in comp_summaries],
         "competitors": comp_summaries,
@@ -857,14 +908,21 @@ def build_operation_growth_model(
             "donut": True,
             "data": [{"name": str(s["type"]), "value": int(s["count"])} for s in sent_rows],
         }
-    charts["risk_dual_bar"] = {
-        "type": "bar",
-        "names": ["被执行人", "裁判文书", "法院公告", "开庭公告"],
-        "series": [
-            {"name": "当前存续 / 近12月", "data": [risk["enf_current"], risk["jd_current"], risk["ca_current"], risk["kt_current"]]},
-            {"name": "历史已结 / 12月前", "data": [risk["enf_historical"], risk["jd_historical"], risk["ca_historical"], risk["kt_historical"]]},
-        ],
-    }
+    ds_enabled = (ds.get("enabled_modules") or {}) if isinstance(ds, Mapping) else {}
+    deep_on = bool(
+        forensics.get("deep_probe_enabled")
+        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
+        else ds_enabled.get("deep_probe_enabled", True)
+    )
+    if deep_on:
+        charts["risk_dual_bar"] = {
+            "type": "bar",
+            "names": ["被执行人", "裁判文书", "法院公告", "开庭公告"],
+            "series": [
+                {"name": "当前存续 / 近12月", "data": [risk["enf_current"], risk["jd_current"], risk["ca_current"], risk["kt_current"]]},
+                {"name": "历史已结 / 12月前", "data": [risk["enf_historical"], risk["jd_historical"], risk["ca_historical"], risk["kt_historical"]]},
+            ],
+        }
 
     # 4 Executive Highlights tailored for Growth & Investment Due Diligence
     cap_body = (
@@ -887,18 +945,27 @@ def build_operation_growth_model(
         f" 在全量 {len(peers)}/{sm_total} 家同行参照池中，已上市/新三板占 {pb.get('listed_ratio_text', '-')}，"
         f"建议结合同类已上市或处于后期融资阶段的企业开展公开估值和产品线对比。"
     )
-    risk_body = (
-        f"风险记录分类：{risk['verdict']}（切分点 {risk['cutoff_date']}）。"
-        f"当前/近12月：被执行 {risk['enf_current']} 条（历史 {risk['enf_historical']} 条）、裁判文书 {risk['jd_current']} 份（累计 {risk['jd_total']} 份）、"
-        f"近期开庭 {risk['kt_current']} 条（累计 {risk['kt_total']} 条）；失信 {risk['dishonest']} / 限高 {risk['limited']} / 动产抵押 {risk['mortgage']}。"
-        f"同期全量舆情 {sent_tot} 条中消极单列 {sent_neg} 条（约 {sent_neg_pct}%）。"
-        + ("另需注意公开算法营业额区间与人员/融资规模存在显著偏离，切勿替代实际营收判断。" if div_finding else "")
-    )
+    if deep_on:
+        risk_body = (
+            f"风险记录分类：{risk['verdict']}（切分点 {risk['cutoff_date']}）。"
+            f"当前/近12月：被执行 {risk['enf_current']} 条（历史 {risk['enf_historical']} 条）、裁判文书 {risk['jd_current']} 份（累计 {risk['jd_total']} 份）、"
+            f"近期开庭 {risk['kt_current']} 条（累计 {risk['kt_total']} 条）；失信 {risk['dishonest']} / 限高 {risk['limited']} / 动产抵押 {risk['mortgage']}。"
+            f"同期全量舆情 {sent_tot} 条中消极单列 {sent_neg} 条（约 {sent_neg_pct}%）。"
+            + ("另需注意公开算法营业额区间与人员/融资规模存在显著偏离，切勿替代实际营收判断。" if div_finding else "")
+        )
+        fourth_card = {"tone": "warn" if risk["enf_current"] > 0 or div_finding else "ok", "tag": "司法记录核查与数据说明", "title": "区分近12月新增与历史旧案 · 审慎核验进展", "body": risk_body}
+    else:
+        sent_body = (
+            f"近12个月公开舆情合计 {sent_tot} 条，其中积极 {sent_pos} 条（约 {sent_pos_pct}%）、消极单列 {sent_neg} 条（约 {sent_neg_pct}%），"
+            f"负面峰值月为 {fk.get('peak_neg_month', '-')}；税务认定资质 {tax_info['count']} 项（{tax_info['summary']}）。"
+            + ("另需注意公开算法营业额区间与人员/融资规模存在显著偏离，切勿替代实际营收判断。" if div_finding else "")
+        )
+        fourth_card = {"tone": "warn" if div_finding else "ok", "tag": "舆论走势与税务资历", "title": f"公开舆情 {sent_tot} 条 · 消极单列 {sent_neg} 条", "body": sent_body}
     exec_cards = [
         {"tone": "navy", "tag": "商业成熟度定性", "title": f"「{sname}」处于{maturity_stage}", "body": moat_body},
         {"tone": "ok", "tag": "融资历程与复投黏性", "title": f"完整披露 {len(fin_timeline)} 轮融资 · 有机构参与多轮融资", "body": cap_body},
         {"tone": "accent", "tag": "同类项目对照", "title": f"纳入 {len(peers)} 家同类项目", "body": peer_body},
-        {"tone": "warn" if risk["enf_current"] > 0 or div_finding else "ok", "tag": "司法记录核查与数据说明", "title": "区分近12月新增与历史旧案 · 审慎核验进展", "body": risk_body},
+        fourth_card,
     ]
 
     # Data Hygiene findings
@@ -912,12 +979,13 @@ def build_operation_growth_model(
             "发现情况": f"核查榜单（{len(rankings)}/{rk_total} 项）、融资（{len(fin_timeline)} 轮）、税务资质（{tax_info['count']} 项）及相似项目（{len(peers)}/{sm_total} 家）共 {raw_c} 条原始明细，清洗有效 {cln_c} 条、去重 {ded_c} 条。",
             "处理方式": "所有融资轮次按日期正序重建时间轴并计算轮次间隔；相似项目补充融资阶段与属地线索用于生态建模。",
         },
-        {
+    ]
+    if deep_on:
+        findings_actions.append({
             "问题类型": "司法涉诉时效双轨隔离",
             "发现情况": f"涉诉全量含历史陈案与近期动态，已按切分点 {risk['cutoff_date']} 拆分为近12个月当前存续层（{risk['current_item_count']} 项）与12个月前历史层（{risk['historical_item_count']} 项）。",
             "处理方式": "投研尽调聚焦当前存续层新增被执行与重大知产诉讼进展，历史已结案件作为背景参照不混淆定性。",
-        },
-    ]
+        })
     if div_finding:
         findings_actions.insert(0, div_finding)
         ano_c += 1
@@ -934,24 +1002,42 @@ def build_operation_growth_model(
         ),
     }
 
-    attn_points = [
-        "非上市财务边界：未上市企业的公开年营业额区间来自公开算法推算，若与人员规模、融资额或榜单体量显著偏离，必须以经审计财报或尽调访谈为准。",
-        "投融资披露边界：未官宣的私下股权交易、可转债或估值条款不在公开统计范围内；“未透露”金额轮次保留原文不做估算补全。",
-        "司法风险时效分层：近 12 个月新增被执行、裁判文书与当年开庭单列为优先核验层，12 个月前历史记录归为背景参考；知识产权大厂涉诉高发需区分原被告角色。",
-        "舆情独立披露：消极舆情保持绝对原始计数单列展示，不与积极声量净额抵消。",
-    ]
-    caliber_formal = {
-        "data_scope": (
-            f"评估主体为「{name}」，围绕投研成长性与商业成熟度覆盖 {len(fin_timeline)} 轮完整融资时间轴、{len(rankings)}/{rk_total} 项权威榜单、"
-            f"{len(peers)}/{sm_total} 家同类项目、{len(brand_products)} 项品牌产品与 {len(business_tags)} 项业务标签、"
-            f"{tax_info['count']} 项税务资质、近12个月舆情走势及当前与历史司法记录。"
-        ),
-        "reference_basis": "公开投融资历程与投资机构记录、全量权威榜单、企业品牌与产品工商标签、全量同类项目、税务认定资质、媒体舆情与司法公示信息。",
-        "attention_points": attn_points,
-        "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
-    }
+    if deep_on:
+        attn_points = [
+            "非上市财务边界：未上市企业的公开年营业额区间来自公开算法推算，若与人员规模、融资额或榜单体量显著偏离，必须以经审计财报或尽调访谈为准。",
+            "投融资披露边界：未官宣的私下股权交易、可转债或估值条款不在公开统计范围内；“未透露”金额轮次保留原文不做估算补全。",
+            "司法风险时效分层：近 12 个月新增被执行、裁判文书与当年开庭单列为优先核验层，12 个月前历史记录归为背景参考；知识产权大厂涉诉高发需区分原被告角色。",
+            "舆情独立披露：消极舆情保持绝对原始计数单列展示，不与积极声量净额抵消。",
+        ]
+        caliber_formal = {
+            "data_scope": (
+                f"评估主体为「{name}」，围绕投研成长性与商业成熟度覆盖 {len(fin_timeline)} 轮完整融资时间轴、{len(rankings)}/{rk_total} 项权威榜单、"
+                f"{len(peers)}/{sm_total} 家同类项目、{len(brand_products)} 项品牌产品与 {len(business_tags)} 项业务标签、"
+                f"{tax_info['count']} 项税务资质、近12个月舆情走势及当前与历史司法记录。"
+            ),
+            "reference_basis": "公开投融资历程与投资机构记录、全量权威榜单、企业品牌与产品工商标签、全量同类项目、税务认定资质、媒体舆情与司法公示信息。",
+            "attention_points": attn_points,
+            "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        }
+    else:
+        attn_points = [
+            "非上市财务边界：未上市企业的公开年营业额区间来自公开算法推算，若与人员规模、融资额或榜单体量显著偏离，必须以经审计财报或尽调访谈为准。",
+            "投融资披露边界：未官宣的私下股权交易、可转债或估值条款不在公开统计范围内；“未透露”金额轮次保留原文不做估算补全。",
+            "舆情独立披露：消极舆情保持绝对原始计数单列展示，不与积极声量净额抵消。",
+        ]
+        caliber_formal = {
+            "data_scope": (
+                f"评估主体为「{name}」，围绕投研成长性与商业成熟度覆盖 {len(fin_timeline)} 轮完整融资时间轴、{len(rankings)}/{rk_total} 项权威榜单、"
+                f"{len(peers)}/{sm_total} 家同类项目、{len(brand_products)} 项品牌产品与 {len(business_tags)} 项业务标签、"
+                f"{tax_info['count']} 项税务资质与近12个月舆情走势。"
+            ),
+            "reference_basis": "公开投融资历程与投资机构记录、全量权威榜单、企业品牌与产品标签、全量同类项目、税务认定资质与媒体舆情统计。",
+            "attention_points": attn_points,
+            "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        }
 
     return {
+        "deep_probe_enabled": deep_on,
         "subject_name": name,
         "short_name": sname,
         "maturity_stage": maturity_stage,

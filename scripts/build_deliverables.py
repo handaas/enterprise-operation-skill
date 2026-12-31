@@ -94,6 +94,23 @@ def _clean_v2_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     out["schema_version"] = "v3"
     ds = out.setdefault("data_source", {})
     ds.pop("semantic_review", None)
+    enabled = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    ca = out.get("core_analysis") if isinstance(out.get("core_analysis"), dict) else {}
+    forensics = ca.get("operation_forensics") if isinstance(ca.get("operation_forensics"), dict) else None
+    deep_on = bool(
+        forensics.get("deep_probe_enabled")
+        if isinstance(forensics, dict) and "deep_probe_enabled" in forensics
+        else enabled.get("deep_probe_enabled", True)
+    )
+    if not deep_on:
+        out.pop("risk_dual_track", None)
+        ca.pop("enterprise_profile", None)
+        if isinstance(forensics, dict):
+            forensics["deep_probe_enabled"] = False
+            forensics["l4_cross_checks"] = []
+            if isinstance(forensics.get("summary_kpis"), dict):
+                forensics["summary_kpis"].pop("l4_checks", None)
+            forensics["methodology"] = "融资节奏、复投机构、榜单级别、同赛道相似项目对标与负面拐点拆解。"
     for k in ("abstract", "summary"):
         if out.get(k):
             out[k] = sanitize_scope_copy(out[k])

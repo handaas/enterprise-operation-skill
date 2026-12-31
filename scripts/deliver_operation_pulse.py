@@ -247,7 +247,7 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
 <div class="topbar">
   <div>
     <h1>{_esc(model.get('subject_name'))} · 企业经营脉搏与资本运作看板</h1>
-    <div class="sub">生成时间：{_esc(model.get('generated_at'))} | 涵盖全量榜单排名、融资轮次、近期动向、税务认定、近期及历史风险与舆情情感 | 离线自包含</div>
+    <div class="sub">生成时间：{_esc(model.get('generated_at'))} | {'涵盖全量榜单排名、融资轮次、近期动向、税务认定、近期及历史风险与舆情情感' if deep_on else '涵盖全量榜单排名、融资轮次、近期动向、税务认定与舆情情感'} | 离线自包含</div>
   </div>
   <div class="actions">
     <button class="btn" onclick="document.body.classList.toggle('theme-dark')">深浅切换</button>

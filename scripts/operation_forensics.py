@@ -264,8 +264,8 @@ def build_operation_forensics(
         if dry_run and not probe_result:
             probe_result = {
                 "probed": True,
-                "reg_capital": "1 亿人民币（样例）",
-                "paid_capital": "1 亿人民币（样例）",
+                "reg_capital": "1 亿人民币",
+                "paid_capital": "1 亿人民币",
                 "holder_count": 6,
                 "stock_holder_count": 0,
                 "mortgage_count": 1,
@@ -330,29 +330,32 @@ def build_operation_forensics(
 
     peer_benchmark = build_peer_benchmark(similar_projects, latest_subject_round=str(latest_round))
 
+    summary_kpis: Dict[str, Any] = {
+        "financing_count": len(financing),
+        "financing_rounds": len(financing),
+        "avg_interval_months": f"{avg_interval_months} 个月" if avg_interval_months is not None else "-",
+        "latest_round": latest_round,
+        "repeat_investors_count": len(repeat_investors),
+        "ranking_count": len(rankings),
+        "national_rankings": national_ranks,
+        "scale_summary": scale_summary,
+        "tax_grade": tax_grade,
+        "rank_years_span": f"{rank_years[0]}–{rank_years[-1]}" if len(rank_years) >= 2 else (rank_years[0] if rank_years else "-"),
+        "peak_neg_month": f"{peak_neg_month}（{peak_neg_val} 条）" if peak_neg_val > 0 else "无负面峰值",
+        "total_neg_12m": total_neg,
+        "similar_peers_count": peer_benchmark.get("total_peers", 0),
+        "peer_listed_count": peer_benchmark.get("listed_count", 0),
+        "peer_top_region": peer_benchmark.get("top_regions_text", "-"),
+        "peer_top_stage": peer_benchmark.get("top_stage_text", "-"),
+    }
+    if deep_probe_enabled:
+        summary_kpis["l4_checks"] = len(l4_cross)
+
     return {
         "deep_probe_enabled": bool(deep_probe_enabled),
         "dry_run": bool(dry_run),
         "methodology": "融资节奏、复投机构、榜单级别、同赛道相似项目对标与负面拐点拆解" + ("，并结合工商与司法记录核对。" if deep_probe_enabled else "。"),
-        "summary_kpis": {
-            "financing_count": len(financing),
-            "financing_rounds": len(financing),
-            "avg_interval_months": f"{avg_interval_months} 个月" if avg_interval_months is not None else "-",
-            "latest_round": latest_round,
-            "repeat_investors_count": len(repeat_investors),
-            "ranking_count": len(rankings),
-            "national_rankings": national_ranks,
-            "scale_summary": scale_summary,
-            "tax_grade": tax_grade,
-            "rank_years_span": f"{rank_years[0]}–{rank_years[-1]}" if len(rank_years) >= 2 else (rank_years[0] if rank_years else "-"),
-            "peak_neg_month": f"{peak_neg_month}（{peak_neg_val} 条）" if peak_neg_val > 0 else "无负面峰值",
-            "total_neg_12m": total_neg,
-            "similar_peers_count": peer_benchmark.get("total_peers", 0),
-            "peer_listed_count": peer_benchmark.get("listed_count", 0),
-            "peer_top_region": peer_benchmark.get("top_regions_text", "-"),
-            "peer_top_stage": peer_benchmark.get("top_stage_text", "-"),
-            "l4_checks": len(l4_cross),
-        },
+        "summary_kpis": summary_kpis,
         "repeat_investors": repeat_investors,
         "peer_benchmark": peer_benchmark,
         "l4_cross_checks": l4_cross,

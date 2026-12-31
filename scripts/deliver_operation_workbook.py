@@ -195,7 +195,7 @@ def build_operation_workbook(payload: Mapping[str, Any], output_path: str | path
         )
         ws_pb.freeze_panes = "A5"
 
-    # Sheet 6: 深度资本节奏与风险背离核验
+    # Sheet 6: 深度资本节奏与风险背离核验（关闭深度核验时隐藏风险背离工作表与工商资本/双轨司法块）
     ws5 = wb.create_sheet("资本节奏与风险背离核验" if deep_on else "资本节奏与复投深度拆解")
     r5 = _banner(ws5, 4, f"{model['subject_name']} · 融资节奏、复投机构" + ("及工商司法背离核验" if deep_on else ""), str(forensics.get("methodology") or ""))
     ws5.cell(r5, 1, "一、融资节奏、榜单含金量与负面拐点").font = _SEC_FONT
@@ -217,17 +217,17 @@ def build_operation_workbook(payload: Mapping[str, Any], output_path: str | path
         ws5.cell(r5, 1, "二、工商资本底座与司法/抵质押背离校验").font = _SEC_FONT
         l4_rows = [[x["dimension"], x["severity"], x["signal"], x["note"]] for x in (forensics.get("l4_cross_checks") or [])]
         r5 = _table(ws5, r5 + 1, ["核验维度", "关注级", "客观多维信号", "核验说明"], l4_rows, [26, 14, 46, 44], wrap_cols={3, 4}, center_cols={2})
-    dual = payload.get("risk_dual_track") if isinstance(payload.get("risk_dual_track"), Mapping) else {}
-    if dual and (dual.get("current_items") or dual.get("historical_items")):
-        ws5.cell(r5, 1, f"三、风险时效分层明细（切分点 {dual.get('cutoff_date', '-')} ｜ {dual.get('verdict', '-')}）").font = _SEC_FONT
-        dual_rows = [
-            ["当前存续 / 近12月", x.get("category", "-"), x.get("count", 0), x.get("label", "-")]
-            for x in (dual.get("current_items") or [])
-        ] + [
-            ["历史已结 / 12月前", x.get("category", "-"), x.get("count", 0), x.get("label", "-")]
-            for x in (dual.get("historical_items") or [])
-        ]
-        _table(ws5, r5 + 1, ["风险时效层", "风险类别", "涉及条数", "核查详情"], dual_rows, [22, 24, 14, 62], wrap_cols={4}, center_cols={1, 3})
+        dual = payload.get("risk_dual_track") if isinstance(payload.get("risk_dual_track"), Mapping) else {}
+        if dual and (dual.get("current_items") or dual.get("historical_items")):
+            ws5.cell(r5, 1, f"三、风险时效分层明细（切分点 {dual.get('cutoff_date', '-')} ｜ {dual.get('verdict', '-')}）").font = _SEC_FONT
+            dual_rows = [
+                ["当前存续 / 近12月", x.get("category", "-"), x.get("count", 0), x.get("label", "-")]
+                for x in (dual.get("current_items") or [])
+            ] + [
+                ["历史已结 / 12月前", x.get("category", "-"), x.get("count", 0), x.get("label", "-")]
+                for x in (dual.get("historical_items") or [])
+            ]
+            _table(ws5, r5 + 1, ["风险时效层", "风险类别", "涉及条数", "核查详情"], dual_rows, [22, 24, 14, 62], wrap_cols={4}, center_cols={1, 3})
     ws5.freeze_panes = "A5"
 
     out = pathlib.Path(output_path)
